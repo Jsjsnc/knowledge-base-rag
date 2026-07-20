@@ -6,6 +6,7 @@ from app.ingestion.exceptions import EmbeddingProviderError, IndexingError
 from app.ingestion.parsers import ParsedDocument
 from app.models.document import DocumentChunk, DocumentVersion
 from app.rag.embeddings import EmbeddingProvider
+from app.rag.keyword import build_search_tokens
 
 
 async def index_document_version(
@@ -38,6 +39,7 @@ async def index_document_version(
             document_version_id=version.id,
             chunk_index=chunk.index,
             content=chunk.content,
+            search_tokens=build_search_tokens(chunk.content),
             start_char=chunk.start_char,
             end_char=chunk.end_char,
             character_count=chunk.character_count,
@@ -53,4 +55,3 @@ async def index_document_version(
     session.add_all(records)
     await session.flush()
     return records
-

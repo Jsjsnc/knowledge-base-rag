@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.main import app
 from app.rag.embeddings import LocalHashEmbeddingProvider
 from app.rag.llms import LLMChatMessage, LLMCompletion
+from app.rag.rerankers import LocalOverlapRerankProvider
 
 pytestmark = [
     pytest.mark.integration,
@@ -67,6 +68,16 @@ def use_offline_model_providers(monkeypatch: pytest.MonkeyPatch) -> None:
         chat_api,
         "create_llm_provider",
         lambda settings: OfflineLLMProvider(),
+    )
+    monkeypatch.setattr(
+        retrieval_api,
+        "create_rerank_provider",
+        lambda settings: LocalOverlapRerankProvider(),
+    )
+    monkeypatch.setattr(
+        chat_api,
+        "create_rerank_provider",
+        lambda settings: LocalOverlapRerankProvider(),
     )
 
 
@@ -135,7 +146,11 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
                 files={
                     "file": (
                         "expense-policy.md",
-                        b"# Expense Policy\n\nInvoices are required for reimbursement.",
+                        (
+                            "# Expense Policy\n\n"
+                            "Invoices are required for reimbursement.\n\n"
+                            "超过20000元的费用必须由总经理审批。"
+                        ).encode(),
                         "text/markdown",
                     )
                 },
@@ -160,12 +175,57 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert search_response.status_code == 200
             search_payload = search_response.json()
             assert search_payload["embedding_model"] == "local-hash-v1"
+            assert search_payload["mode"] == "hybrid_rerank"
+            assert search_payload["vector_candidate_count"] > 0
+            assert search_payload["keyword_candidate_count"] > 0
             assert search_payload["results"]
             assert search_payload["results"][0]["document_id"] == (
                 payload["document"]["id"]
             )
             assert "Invoices are required" in search_payload["results"][0]["content"]
             assert search_payload["results"][0]["score"] > 0
+            assert search_payload["results"][0]["fusion_score"] is not None
+            assert search_payload["results"][0]["rerank_score"] is not None
+
+            vector_response = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={
+                    "query": "invoice reimbursement",
+                    "top_k": 3,
+                    "mode": "vector",
+                },
+            )
+            assert vector_response.status_code == 200
+            assert vector_response.json()["mode"] == "vector"
+            assert vector_response.json()["results"][0]["vector_rank"] == 1
+
+            hybrid_response = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={
+                    "query": "invoice reimbursement",
+                    "top_k": 3,
+                    "mode": "hybrid",
+                },
+            )
+            assert hybrid_response.status_code == 200
+            assert hybrid_response.json()["mode"] == "hybrid"
+            assert hybrid_response.json()["rerank_model"] is None
+            assert hybrid_response.json()["results"][0]["fusion_score"] is not None
+
+            keyword_response = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={
+                    "query": "超过20000元由谁审批",
+                    "top_k": 3,
+                    "mode": "keyword",
+                },
+            )
+            assert keyword_response.status_code == 200
+            keyword_payload = keyword_response.json()
+            assert keyword_payload["mode"] == "keyword"
+            assert keyword_payload["embedding_model"] is None
+            assert keyword_payload["keyword_candidate_count"] > 0
+            assert "总经理审批" in keyword_payload["results"][0]["content"]
 
             chat_response = client.post(
                 f"/api/v1/knowledge-bases/{knowledge_base_id}/chat",
@@ -174,7 +234,9 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert chat_response.status_code == 200
             chat_payload = chat_response.json()
             assert chat_payload["refused"] is False
+            assert chat_payload["retrieval_mode"] == "hybrid_rerank"
             assert chat_payload["citations"][0]["source_label"] == "S1"
+            assert chat_payload["citations"][0]["rerank_score"] is not None
             assert chat_payload["model_call"]["total_tokens"] == 92
 
             conversation_response = client.get(

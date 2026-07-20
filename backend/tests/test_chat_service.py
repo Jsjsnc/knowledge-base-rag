@@ -11,8 +11,9 @@ from app.models import KnowledgeBase, ModelCallLog, ModelCallStatus
 from app.rag.embeddings import LocalHashEmbeddingProvider
 from app.rag.exceptions import LLMProviderError
 from app.rag.llms import LLMChatMessage, LLMCompletion
+from app.rag.retrieval import RetrievalMode
 from app.services import chat as chat_service
-from app.services.retrieval import VectorSearchResult
+from app.services.retrieval import RetrievalPipelineResult, VectorSearchResult
 
 
 class StubLLMProvider:
@@ -61,6 +62,17 @@ def make_search_result(*, score: float) -> VectorSearchResult:
         page_start=None,
         page_end=None,
         heading_path=["票据要求"],
+        vector_score=score,
+        vector_rank=1,
+    )
+
+
+def make_retrieval_result(*, score: float) -> RetrievalPipelineResult:
+    return RetrievalPipelineResult(
+        mode=RetrievalMode.VECTOR,
+        results=(make_search_result(score=score),),
+        vector_candidate_count=1,
+        keyword_candidate_count=0,
     )
 
 
@@ -81,6 +93,7 @@ def make_settings() -> Settings:
         _env_file=None,
         embedding_provider="local_hash",
         embedding_model="local-hash-v1",
+        retrieval_mode="vector",
         rag_min_relevance_score=0.5,
         rag_context_max_chars=2000,
         rag_history_message_limit=6,
@@ -95,10 +108,10 @@ async def test_answer_question_persists_valid_citation_and_usage(
     session_factory,  # type: ignore[no-untyped-def]
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_search(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return [make_search_result(score=0.9)]
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.9)
 
-    monkeypatch.setattr(chat_service, "vector_search", fake_search)
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
     llm = StubLLMProvider("报销必须提交有效发票 [S1]。")
     async with session_factory() as session:
         knowledge_base = KnowledgeBase(
@@ -116,6 +129,7 @@ async def test_answer_question_persists_valid_citation_and_usage(
             conversation_id=None,
             top_k=5,
             embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
             llm_provider=llm,
             settings=make_settings(),
         )
@@ -126,6 +140,7 @@ async def test_answer_question_persists_valid_citation_and_usage(
             conversation_id=result.conversation.id,
             top_k=5,
             embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
             llm_provider=llm,
             settings=make_settings(),
         )
@@ -156,10 +171,10 @@ async def test_low_relevance_refuses_without_calling_llm(
     session_factory,  # type: ignore[no-untyped-def]
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_search(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return [make_search_result(score=0.1)]
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.1)
 
-    monkeypatch.setattr(chat_service, "vector_search", fake_search)
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
     llm = StubLLMProvider("不应调用 [S1]")
     async with session_factory() as session:
         knowledge_base = KnowledgeBase(
@@ -177,6 +192,7 @@ async def test_low_relevance_refuses_without_calling_llm(
             conversation_id=None,
             top_k=5,
             embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
             llm_provider=llm,
             settings=make_settings(),
         )
@@ -192,10 +208,10 @@ async def test_answer_without_valid_citation_is_downgraded_to_refusal(
     session_factory,  # type: ignore[no-untyped-def]
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_search(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return [make_search_result(score=0.9)]
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.9)
 
-    monkeypatch.setattr(chat_service, "vector_search", fake_search)
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
     llm = StubLLMProvider("报销必须提交有效发票。")
     async with session_factory() as session:
         knowledge_base = KnowledgeBase(
@@ -213,6 +229,7 @@ async def test_answer_without_valid_citation_is_downgraded_to_refusal(
             conversation_id=None,
             top_k=5,
             embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
             llm_provider=llm,
             settings=make_settings(),
         )
@@ -229,10 +246,10 @@ async def test_llm_failure_is_audited_before_error_is_returned(
     session_factory,  # type: ignore[no-untyped-def]
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_search(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return [make_search_result(score=0.9)]
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.9)
 
-    monkeypatch.setattr(chat_service, "vector_search", fake_search)
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
     llm = FailingLLMProvider("unused")
     async with session_factory() as session:
         knowledge_base = KnowledgeBase(
@@ -251,6 +268,7 @@ async def test_llm_failure_is_audited_before_error_is_returned(
                 conversation_id=None,
                 top_k=5,
                 embedding_provider=LocalHashEmbeddingProvider(),
+                rerank_provider=None,
                 llm_provider=llm,
                 settings=make_settings(),
             )

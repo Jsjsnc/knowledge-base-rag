@@ -33,7 +33,13 @@ from app.rag.exceptions import (
     LLMProviderError,
 )
 from app.rag.llms import LLMCompletion, LLMProvider
-from app.services.retrieval import vector_search
+from app.rag.rerankers import RerankProvider
+from app.rag.retrieval import RetrievalMode
+from app.services.retrieval import (
+    RetrievalPipelineResult,
+    is_result_relevant,
+    retrieve,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +49,7 @@ class AnswerResult:
     assistant_message: Message
     citations: tuple[MessageCitation, ...]
     model_call: ModelCallLog | None
+    retrieval: RetrievalPipelineResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,14 +66,19 @@ async def answer_question(
     question: str,
     conversation_id: UUID | None,
     top_k: int,
-    embedding_provider: EmbeddingProvider,
+    embedding_provider: EmbeddingProvider | None,
+    rerank_provider: RerankProvider | None,
     llm_provider: LLMProvider,
     settings: Settings,
 ) -> AnswerResult:
-    if knowledge_base.embedding_model not in {None, embedding_provider.model_name}:
-        raise KnowledgeBaseIndexMismatchError(
-            "Knowledge base must be reindexed with the configured embedding model"
-        )
+    mode = RetrievalMode(settings.retrieval_mode)
+    if mode.uses_vector:
+        if embedding_provider is None:
+            raise ValueError("Configured retrieval mode requires an embedding provider")
+        if knowledge_base.embedding_model not in {None, embedding_provider.model_name}:
+            raise KnowledgeBaseIndexMismatchError(
+                "Knowledge base must be reindexed with the configured embedding model"
+            )
 
     conversation = await _get_or_create_conversation(
         session,
@@ -91,18 +103,34 @@ async def answer_question(
     await session.commit()
     await session.refresh(user_message)
 
-    query_embedding = await embedding_provider.embed_query(question)
-    results = await vector_search(
+    query_embedding = (
+        await embedding_provider.embed_query(question)
+        if embedding_provider is not None and mode.uses_vector
+        else None
+    )
+    retrieval = await retrieve(
         session,
         knowledge_base_id=knowledge_base.id,
+        query=question,
+        mode=mode,
         query_embedding=query_embedding,
-        embedding_model=embedding_provider.model_name,
+        embedding_model=(
+            embedding_provider.model_name if embedding_provider is not None else None
+        ),
         top_k=top_k,
+        candidate_k=settings.retrieval_candidate_k,
+        rrf_k=settings.retrieval_rrf_k,
+        rerank_provider=rerank_provider,
     )
     relevant_results = [
         result
-        for result in results
-        if result.score >= settings.rag_min_relevance_score
+        for result in retrieval.results
+        if is_result_relevant(
+            result,
+            min_vector_score=settings.rag_min_relevance_score,
+            min_keyword_score=settings.rag_min_keyword_score,
+            min_rerank_score=settings.rag_min_rerank_score,
+        )
     ]
     if not relevant_results:
         return await _persist_refusal(
@@ -110,6 +138,7 @@ async def answer_question(
             conversation=conversation,
             user_message=user_message,
             turn_index=turn_index,
+            retrieval=retrieval,
             reason="INSUFFICIENT_RETRIEVAL_SCORE",
         )
 
@@ -123,6 +152,7 @@ async def answer_question(
             conversation=conversation,
             user_message=user_message,
             turn_index=turn_index,
+            retrieval=retrieval,
             reason="EMPTY_CONTEXT",
         )
 
@@ -187,6 +217,8 @@ async def answer_question(
         content=answer,
         is_refusal=is_refusal,
         refusal_reason=reason,
+        retrieval_mode=retrieval.mode.value,
+        rerank_model=retrieval.rerank_model,
     )
     conversation.updated_at = datetime.now(UTC)
     session.add(assistant_message)
@@ -215,6 +247,7 @@ async def answer_question(
         assistant_message=assistant_message,
         citations=citations,
         model_call=model_call,
+        retrieval=retrieval,
     )
 
 
@@ -332,6 +365,7 @@ async def _persist_refusal(
     conversation: Conversation,
     user_message: Message,
     turn_index: int,
+    retrieval: RetrievalPipelineResult,
     reason: str,
 ) -> AnswerResult:
     assistant_message = Message(
@@ -341,6 +375,8 @@ async def _persist_refusal(
         content=REFUSAL_ANSWER,
         is_refusal=True,
         refusal_reason=reason,
+        retrieval_mode=retrieval.mode.value,
+        rerank_model=retrieval.rerank_model,
     )
     conversation.updated_at = datetime.now(UTC)
     session.add(assistant_message)
@@ -352,6 +388,7 @@ async def _persist_refusal(
         assistant_message=assistant_message,
         citations=(),
         model_call=None,
+        retrieval=retrieval,
     )
 
 
@@ -383,6 +420,12 @@ def _citation_from_source(
         document_name=result.document_name,
         content=source.content,
         score=result.score,
+        vector_score=result.vector_score,
+        keyword_score=result.keyword_score,
+        fusion_score=result.fusion_score,
+        rerank_score=result.rerank_score,
+        vector_rank=result.vector_rank,
+        keyword_rank=result.keyword_rank,
         start_char=result.start_char,
         end_char=result.end_char,
         page_start=result.page_start,

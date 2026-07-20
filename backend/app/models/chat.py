@@ -85,6 +85,8 @@ class Message(Base):
         server_default="false",
     )
     refusal_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    retrieval_mode: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    rerank_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -118,6 +120,12 @@ class MessageCitation(Base):
     document_name: Mapped[str] = mapped_column(String(255), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     score: Mapped[float] = mapped_column(Float, nullable=False)
+    vector_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    keyword_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fusion_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rerank_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vector_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    keyword_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     start_char: Mapped[int] = mapped_column(Integer, nullable=False)
     end_char: Mapped[int] = mapped_column(Integer, nullable=False)
     page_start: Mapped[int | None] = mapped_column(Integer, nullable=True)

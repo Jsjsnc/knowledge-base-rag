@@ -1,6 +1,7 @@
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,10 +45,25 @@ class Settings(BaseSettings):
         ge=0,
     )
     llm_cost_currency: str = Field(default="CNY", min_length=1, max_length=10)
+    retrieval_mode: Literal[
+        "vector",
+        "keyword",
+        "hybrid",
+        "hybrid_rerank",
+    ] = "hybrid_rerank"
     retrieval_top_k: int = Field(default=5, ge=1, le=50)
+    retrieval_candidate_k: int = Field(default=20, ge=1, le=100)
+    retrieval_rrf_k: int = Field(default=60, ge=1, le=1000)
     rag_min_relevance_score: float = Field(default=0.35, ge=0, le=1)
+    rag_min_keyword_score: float = Field(default=0.01, ge=0)
+    rag_min_rerank_score: float = Field(default=0.2, ge=0, le=1)
     rag_context_max_chars: int = Field(default=12000, ge=200)
     rag_history_message_limit: int = Field(default=6, ge=0, le=100)
+    rerank_provider: str = "local_overlap"
+    rerank_base_url: str = ""
+    rerank_api_key: str = ""
+    rerank_model: str = "local-overlap-v1"
+    rerank_timeout_seconds: float = Field(default=60.0, gt=0)
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",

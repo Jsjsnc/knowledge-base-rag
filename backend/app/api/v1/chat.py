@@ -13,8 +13,11 @@ from app.rag.exceptions import (
     ConversationScopeError,
     KnowledgeBaseIndexMismatchError,
     LLMProviderError,
+    RerankProviderError,
 )
 from app.rag.llms import create_llm_provider
+from app.rag.rerankers import create_rerank_provider
+from app.rag.retrieval import RetrievalMode
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -48,8 +51,14 @@ async def chat_with_knowledge_base(
         raise HTTPException(status_code=404, detail="Knowledge base not found")
 
     settings = get_settings()
+    mode = RetrievalMode(settings.retrieval_mode)
     try:
-        embedding_provider = create_embedding_provider(settings)
+        embedding_provider = (
+            create_embedding_provider(settings) if mode.uses_vector else None
+        )
+        rerank_provider = (
+            create_rerank_provider(settings) if mode.uses_rerank else None
+        )
         llm_provider = create_llm_provider(settings)
         result = await chat_service.answer_question(
             session,
@@ -58,6 +67,7 @@ async def chat_with_knowledge_base(
             conversation_id=request.conversation_id,
             top_k=request.top_k or settings.retrieval_top_k,
             embedding_provider=embedding_provider,
+            rerank_provider=rerank_provider,
             llm_provider=llm_provider,
             settings=settings,
         )
@@ -68,7 +78,7 @@ async def chat_with_knowledge_base(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(error),
         ) from error
-    except (EmbeddingProviderError, LLMProviderError) as error:
+    except (EmbeddingProviderError, LLMProviderError, RerankProviderError) as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(error),
@@ -81,6 +91,11 @@ async def chat_with_knowledge_base(
         answer=result.assistant_message.content,
         refused=result.assistant_message.is_refusal,
         refusal_reason=result.assistant_message.refusal_reason,
+        retrieval_mode=result.retrieval.mode,
+        rerank_provider=result.retrieval.rerank_provider,
+        rerank_model=result.retrieval.rerank_model,
+        rerank_total_tokens=result.retrieval.rerank_total_tokens,
+        rerank_latency_ms=result.retrieval.rerank_latency_ms,
         citations=[
             CitationRead.model_validate(citation) for citation in result.citations
         ],
@@ -120,6 +135,8 @@ async def get_conversation_messages(
                 content=item.message.content,
                 refused=item.message.is_refusal,
                 refusal_reason=item.message.refusal_reason,
+                retrieval_mode=item.message.retrieval_mode,
+                rerank_model=item.message.rerank_model,
                 citations=[
                     CitationRead.model_validate(citation)
                     for citation in item.citations

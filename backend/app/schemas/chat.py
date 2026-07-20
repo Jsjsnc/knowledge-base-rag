@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.chat import MessageRole, ModelCallStatus
+from app.rag.retrieval import RetrievalMode
 
 
 class ChatRequest(BaseModel):
@@ -31,6 +32,12 @@ class CitationRead(BaseModel):
     document_name: str
     content: str
     score: float
+    vector_score: float | None
+    keyword_score: float | None
+    fusion_score: float | None
+    rerank_score: float | None
+    vector_rank: int | None
+    keyword_rank: int | None
     start_char: int
     end_char: int
     page_start: int | None
@@ -67,6 +74,11 @@ class ChatResponse(BaseModel):
     answer: str
     refused: bool
     refusal_reason: str | None
+    retrieval_mode: RetrievalMode
+    rerank_provider: str | None
+    rerank_model: str | None
+    rerank_total_tokens: int
+    rerank_latency_ms: int | None
     citations: list[CitationRead]
     model_call: ModelCallRead | None
 
@@ -78,6 +90,8 @@ class ConversationMessageRead(BaseModel):
     content: str
     refused: bool
     refusal_reason: str | None
+    retrieval_mode: str | None
+    rerank_model: str | None
     citations: list[CitationRead]
     model_call: ModelCallRead | None
     created_at: datetime

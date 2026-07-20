@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import cast
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
@@ -12,10 +13,12 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Table,
     Text,
     UniqueConstraint,
     Uuid,
     func,
+    literal_column,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -146,6 +149,7 @@ class DocumentChunk(Base):
     )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    search_tokens: Mapped[str] = mapped_column(Text, nullable=False)
     start_char: Mapped[int] = mapped_column(Integer, nullable=False)
     end_char: Mapped[int] = mapped_column(Integer, nullable=False)
     character_count: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -160,3 +164,15 @@ class DocumentChunk(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+KEYWORD_SEARCH_INDEX = Index(
+    "ix_document_chunks_search_vector_gin",
+    func.to_tsvector(
+        literal_column("'simple'::regconfig"),
+        DocumentChunk.search_tokens,
+    ),
+    postgresql_using="gin",
+)
+cast(Table, DocumentChunk.__table__).append_constraint(KEYWORD_SEARCH_INDEX)
+KEYWORD_SEARCH_INDEX.ddl_if(dialect="postgresql")
