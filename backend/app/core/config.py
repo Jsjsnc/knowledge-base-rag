@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6380/0"
     storage_root: Path = Path("../storage/uploads")
     max_upload_size_mb: int = 20
-    chunk_size: int = 800
-    chunk_overlap: int = 120
+    chunk_size: int = 300
+    chunk_overlap: int = 45
     embedding_provider: str = "local_hash"
     embedding_model: str = "local-hash-v1"
     embedding_dimension: int = 1024
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
         "keyword",
         "hybrid",
         "hybrid_rerank",
-    ] = "hybrid_rerank"
+    ] = "hybrid"
     retrieval_top_k: int = Field(default=5, ge=1, le=50)
     retrieval_candidate_k: int = Field(default=20, ge=1, le=100)
     retrieval_rrf_k: int = Field(default=60, ge=1, le=1000)

@@ -77,10 +77,14 @@
 
 ```text
 knowledge_bases
-└── documents
-    └── document_versions
-        ├── ingestion_jobs
-        └── document_chunks
+├── documents
+│   └── document_versions
+│       ├── ingestion_jobs
+│       └── document_chunks
+└── conversations
+    └── messages
+        ├── message_citations
+        └── model_call_logs
 ```
 
 ## document_chunks
@@ -93,6 +97,7 @@ knowledge_bases
 | `document_version_id` | UUID | 所属不可变文档版本 |
 | `chunk_index` | INTEGER | 版本内部顺序，从0开始 |
 | `content` | TEXT | 分块文本 |
+| `search_tokens` | TEXT | 中英文确定性词元，用于PostgreSQL全文检索 |
 | `start_char` / `end_char` | INTEGER | 在完整解析文本中的半开字符范围 |
 | `character_count` | INTEGER | 字符数 |
 | `estimated_token_count` | INTEGER | 按字符估算的Token数量，不用于计费 |
@@ -106,4 +111,42 @@ knowledge_bases
 
 - `document_version_id`使用B-tree索引。
 - `embedding`使用HNSW和`vector_cosine_ops`索引。
+- `to_tsvector('simple', search_tokens)`使用GIN表达式索引。
 - `document_version_id + chunk_index`使用唯一约束，保证幂等重建。
+
+## conversations与messages
+
+`conversations`将一组连续问答限制在同一个知识库内；`messages`保存不可变的用户问题和
+助手回答。拒答不是异常，而是一条带`is_refusal`及结构化`refusal_reason`的助手消息。
+
+| 表/字段 | 类型 | 说明 |
+|---|---|---|
+| `conversations.id` | UUID | 会话主键 |
+| `conversations.knowledge_base_id` | UUID | 所属知识库，删除知识库时级联删除 |
+| `conversations.title` | VARCHAR(200) | 默认取首个问题的前200字符 |
+| `messages.conversation_id` | UUID | 所属会话 |
+| `messages.role` | VARCHAR(20) | `USER`或`ASSISTANT` |
+| `messages.turn_index` | INTEGER | 会话内轮次号，同轮用户消息和助手消息共享 |
+| `messages.content` | TEXT | 问题、回答或拒答文案 |
+| `messages.is_refusal` | BOOLEAN | 是否为系统拒答 |
+| `messages.refusal_reason` | VARCHAR(100) | 可统计的拒答原因代码 |
+| `messages.retrieval_mode` | VARCHAR(30) | 助手回答实际使用的检索模式 |
+| `messages.rerank_model` | VARCHAR(200) | 可空的Rerank模型快照 |
+
+`conversation_id + turn_index + role`具有唯一约束。继续已有会话时先锁定会话行再分配轮次，
+避免并发问题获得相同轮次；查询时按轮次及角色排序，不依赖数据库时间戳精度。
+
+## message_citations
+
+每条有效助手回答只保存实际引用的来源。除可空的`document_chunk_id`外，其余来源信息均为
+生成时快照；原文档删除后外键置空，历史答案仍保留当时看到的证据，便于审计。
+
+核心字段包括`source_index`、文档及版本ID、文档名、引用正文、页码、标题路径和字符范围，
+以及向量分数/排名、关键词分数/排名、RRF分数和Rerank分数。
+`message_id + source_index`唯一，避免同一回答重复保存来源编号。
+
+## model_call_logs
+
+记录一次LLM请求的Provider、模型、成功/失败状态、输入/输出/总Token、耗时、请求ID、
+估算成本及币种。失败调用保留结构化错误，但不保存远程服务的内部响应正文或密钥。
+检索阈值提前拒答不会调用模型，因此对应回答没有模型调用日志。

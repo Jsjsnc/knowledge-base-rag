@@ -1,0 +1,100 @@
+{
+  "official": true,
+  "dataset_question_count": 50,
+  "approved_question_count": 50,
+  "answerable_question_count": 45,
+  "modes": {
+    "vector": {
+      "mode": "vector",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 0.8,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.77777778,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 0.88888889,
+      "average_latency_ms": 757.78,
+      "p95_latency_ms": 932,
+      "rerank_total_tokens": 0
+    },
+    "keyword": {
+      "mode": "keyword",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 0.73333333,
+        "3": 0.97777778,
+        "5": 0.97777778,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.71111111,
+        "3": 0.96666667,
+        "5": 0.97777778,
+        "10": 1.0
+      },
+      "mrr": 0.84351852,
+      "average_latency_ms": 18.72,
+      "p95_latency_ms": 24,
+      "rerank_total_tokens": 0
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 0.93333333,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.91111111,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 0.96296296,
+      "average_latency_ms": 760.04,
+      "p95_latency_ms": 918,
+      "rerank_total_tokens": 0
+    },
+    "hybrid_rerank": {
+      "mode": "hybrid_rerank",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 0.91111111,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.88888889,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 0.95555556,
+      "average_latency_ms": 1437.62,
+      "p95_latency_ms": 1527,
+      "rerank_total_tokens": 252336
+    }
+  }
+}

@@ -33,3 +33,12 @@ uploads/
 storage/
 tmp/
 
+# Evaluation runs are generated locally. Commit only deliberately selected reports.
+evaluation-results/*
+!evaluation-results/README.md
+!evaluation-results/20260720T120738_290045Z/
+!evaluation-results/20260720T120738_290045Z/**
+!evaluation-results/v2-chunk-ablation/
+!evaluation-results/v2-chunk-ablation/**
+!evaluation-results/v2-mode-comparison/
+!evaluation-results/v2-mode-comparison/**

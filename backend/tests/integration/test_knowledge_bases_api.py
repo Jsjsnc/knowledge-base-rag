@@ -49,6 +49,9 @@ def use_offline_model_providers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Guarantee that integration tests never consume a real model API quota."""
 
     embedding_provider = LocalHashEmbeddingProvider()
+    test_settings = get_settings().model_copy(update={"retrieval_mode": "hybrid"})
+    for api_module in (chat_api, documents_api, retrieval_api):
+        monkeypatch.setattr(api_module, "get_settings", lambda: test_settings)
     monkeypatch.setattr(
         documents_api,
         "create_embedding_provider",
@@ -175,7 +178,8 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert search_response.status_code == 200
             search_payload = search_response.json()
             assert search_payload["embedding_model"] == "local-hash-v1"
-            assert search_payload["mode"] == "hybrid_rerank"
+            assert search_payload["mode"] == "hybrid"
+            assert search_payload["rerank_model"] is None
             assert search_payload["vector_candidate_count"] > 0
             assert search_payload["keyword_candidate_count"] > 0
             assert search_payload["results"]
@@ -185,7 +189,7 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert "Invoices are required" in search_payload["results"][0]["content"]
             assert search_payload["results"][0]["score"] > 0
             assert search_payload["results"][0]["fusion_score"] is not None
-            assert search_payload["results"][0]["rerank_score"] is not None
+            assert search_payload["results"][0]["rerank_score"] is None
 
             vector_response = client.post(
                 f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
@@ -234,9 +238,10 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert chat_response.status_code == 200
             chat_payload = chat_response.json()
             assert chat_payload["refused"] is False
-            assert chat_payload["retrieval_mode"] == "hybrid_rerank"
+            assert chat_payload["retrieval_mode"] == "hybrid"
             assert chat_payload["citations"][0]["source_label"] == "S1"
-            assert chat_payload["citations"][0]["rerank_score"] is not None
+            assert chat_payload["citations"][0]["fusion_score"] is not None
+            assert chat_payload["citations"][0]["rerank_score"] is None
             assert chat_payload["model_call"]["total_tokens"] == 92
 
             conversation_response = client.get(

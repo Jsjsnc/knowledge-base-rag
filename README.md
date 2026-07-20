@@ -2,8 +2,8 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M1 基础RAG检索阶段。知识库CRUD、版本化文档摄取、来源感知分块、
-> Embedding、pgvector HNSW索引和向量检索已完成，下一步进入上下文组装与回答生成。
+> 当前状态：M1.8 V2分块消融与检索模式定型。知识库CRUD、版本化摄取、来源感知分块、
+> 混合检索、可选Rerank、带引用回答和可重复评测已完成；当前数据驱动默认值为300/45分块与Hybrid检索。
 
 ## 项目目标
 
@@ -37,7 +37,9 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - `GET /api/v1/documents/{id}`：查询文档及版本信息
 - `GET /api/v1/document-versions/{id}/content`：查看解析文本
 - `GET /api/v1/ingestion-jobs/{id}`：查询摄取任务状态
-- `POST /api/v1/knowledge-bases/{id}/search`：执行基础向量检索
+- `POST /api/v1/knowledge-bases/{id}/search`：执行向量、关键词、混合或Rerank检索
+- `POST /api/v1/knowledge-bases/{id}/chat`：生成带来源引用的RAG回答
+- `GET /api/v1/conversations/{id}/messages`：查询会话消息、引用和模型调用记录
 - `GET /docs`：Swagger UI
 - `GET /redoc`：ReDoc
 
@@ -105,7 +107,8 @@ python -m pytest -m integration
 Remove-Item Env:RUN_INTEGRATION_TESTS
 ```
 
-集成测试会创建一条名称随机的知识库记录，并在结束时自动删除。
+集成测试会创建随机命名的知识库和文档，并在结束时自动删除。Embedding、Rerank和LLM
+均被替换为本地确定性Provider，运行自动化测试不会消耗百炼或其他外部服务额度。
 
 ## 数据库迁移
 
@@ -139,7 +142,7 @@ python -m alembic -c alembic.ini upgrade head
 可直接用于上传测试的合成资料见
 [差旅与费用报销制度示例](data/samples/synthetic-expense-policy.md)。
 
-## 分块、Embedding与向量检索
+## 分块、Embedding与混合检索
 
 上传文档成功后，系统会自动执行：
 
@@ -147,17 +150,22 @@ python -m alembic -c alembic.ini upgrade head
 解析文本
 → 保存页码、标题路径和字符范围
 → 按自然边界分块并添加重叠
-→ 批量生成1024维Embedding
-→ 写入pgvector
-→ 使用HNSW余弦索引检索
+→ 生成关键词词元及1024维Embedding
+→ 写入PostgreSQL全文检索索引和pgvector
+→ 向量/关键词两路召回
+→ RRF融合并可选Rerank
 ```
 
 默认参数：
 
-- 分块长度：800字符
-- 分块重叠：120字符
+- 分块长度：300字符
+- 分块重叠：45字符
 - 向量维度：1024
 - 默认返回：Top 5
+- 每路候选：Top 20
+- RRF常数：60
+
+300/45来自V2正式消融结果，是当前合成制度语料上的工程默认值，不应解释为适合所有文档的通用最优参数。
 
 本地开发默认使用`local_hash` Provider。它是可重复的词法特征哈希，只用于跑通离线工程流程和自动化测试，不具备真实语义理解能力，禁止用于项目评测或简历指标。
 
@@ -173,6 +181,99 @@ EMBEDDING_DIMENSION=1024
 
 切换Embedding模型后必须重新摄取或重建知识库索引，不能混用旧向量。实现细节见
 [向量索引与检索设计](docs/rag-indexing.md)。
+
+检索接口的`mode`支持：
+
+- `vector`：只使用pgvector语义召回。
+- `keyword`：只使用中英文词元和PostgreSQL全文检索。
+- `hybrid`：两路召回后通过RRF融合。
+- `hybrid_rerank`：对RRF候选执行第二阶段精排。
+
+本地默认Rerank只用于离线测试。使用百炼时在`.env`中配置：
+
+```dotenv
+RERANK_PROVIDER=dashscope
+RERANK_BASE_URL=https://dashscope.aliyuncs.com/api/v1
+RERANK_API_KEY=your-local-secret
+RERANK_MODEL=gte-rerank-v2
+RETRIEVAL_MODE=hybrid
+```
+
+系统仍支持显式请求`hybrid_rerank`，但V2正式评测显示当前语料下Rerank使Hit@1从93.33%下降到91.11%，
+并增加约678 ms平均端到端延迟，因此默认问答链路使用`hybrid`。
+
+## 带引用的RAG回答
+
+当前回答链路为：
+
+```text
+问题 → 向量与关键词候选 → RRF融合 → 可选Rerank → 相关度阈值
+→ 上下文组装与[S1]来源编号 → LLM生成 → 引用编号校验
+→ 保存消息、引用快照、Token、耗时和估算成本
+```
+
+安全和可追踪策略：
+
+- 最终候选未达到对应的向量、关键词或Rerank阈值时，在调用LLM前直接拒答。
+- LLM回答没有有效`[Sx]`引用或引用不存在的来源时，降级为拒答。
+- 文档内容在提示词中被标记为不可信数据，不能覆盖系统指令。
+- 引用保存文档位置、正文及向量、关键词、RRF、Rerank分数和排名快照。
+- 价格不硬编码；只有配置当前模型的输入、输出Token单价后才估算成本。
+
+百炼OpenAI兼容配置示例已写入`.env.example`。真实模型首次验收必须新建知识库并重新上传
+示例文档；使用`local_hash`创建的旧索引不能直接切换到`text-embedding-v4`查询。
+详细设计、拒答原因和Swagger验收步骤见
+[带引用的RAG回答设计](docs/rag-answering.md)。
+
+## 检索评测
+
+项目内置6份合成企业制度和50道检索题，支持黑盒比较`vector`、`keyword`、`hybrid`和
+`hybrid_rerank`。运行器记录Hit@K、Recall@K、MRR、请求成功率、平均/P95延迟和Rerank Token，
+并生成配置、逐题原始结果、汇总JSON和Markdown报告。
+
+```powershell
+cd backend
+python -m app.evaluation.cli validate
+
+# 启动API并配置真实Embedding/Rerank后执行，会产生真实模型调用
+python -m app.evaluation.cli prepare --base-url http://127.0.0.1:8000
+python -m app.evaluation.cli run `
+  --knowledge-base-id <prepare命令返回的UUID> `
+  --allow-unreviewed
+```
+
+当前50题已逐题人工审核并全部标记为`approved`。`--allow-unreviewed`仍只用于新题集的草稿调试；任何新增或
+修改后的题目都必须重新审核，才能生成正式报告或在简历中引用指标。详细口径和审核清单见
+[检索评测设计](docs/retrieval-evaluation.md)。
+
+2026-07-20已使用百炼`text-embedding-v4`和`gte-rerank-v2`完成第一轮正式小规模基线：
+
+| 模式 | Hit@1 | Recall@1 | MRR | 平均延迟 |
+|---|---:|---:|---:|---:|
+| vector | 93.33% | 91.11% | 0.9630 | 824.60 ms |
+| keyword | 97.78% | 96.67% | 0.9889 | 13.32 ms |
+| hybrid | 100.00% | 97.78% | 1.0000 | 741.66 ms |
+| hybrid_rerank | 100.00% | 97.78% | 1.0000 | 1419.08 ms |
+
+这组数字来自真实请求，但6份短文档在800字符配置下只有6个分块，难度不足。Rerank没有改善可回答题排名，
+却消耗`131162` Token，因此本次结果只作为链路基线，不作为最终简历效果结论。原始结果和限制分析见
+[2026-07-20小规模基线](evaluation-results/20260720T120738_290045Z/analysis.md)。
+
+为修正上述问题，V2已扩充为10份长文档和相似干扰制度。同一语料在300、500、800字符方案下分别产生
+73、42和26个分块；50道新题覆盖改写问法、数字边界、多条件、跨文档证据和难拒答。56条证据已通过三种
+分块方案的完整覆盖校验，题集已全部人工审批，详情见
+[Retrieval Evaluation V2](data/evaluation/v2/README.md)。
+
+V2正式实验最终结果：
+
+- 分块消融选择300字符加45字符重叠：Hybrid Hit@1为93.33%，MRR为0.9630。
+- Hybrid优于Vector和Keyword，Top 3的Hit与Recall均为100%。
+- Rerank使Hit@1从93.33%下降到91.11%，并消耗252336 Token，因此不作为默认链路。
+- 完整分析见[V2分块消融](evaluation-results/v2-chunk-ablation/analysis.md)和
+  [V2模式对比](evaluation-results/v2-mode-comparison/20260720T125634_241951Z/analysis.md)。
+
+如果本地`.env`仍使用旧参数，请改为`CHUNK_SIZE=300`、`CHUNK_OVERLAP=45`和`RETRIEVAL_MODE=hybrid`。
+改变分块参数只影响之后摄取的新文档；已有索引需要重新上传或执行后续重建功能。
 
 ## 开发记录
 

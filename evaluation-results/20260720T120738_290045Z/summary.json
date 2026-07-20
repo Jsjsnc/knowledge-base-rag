@@ -1,0 +1,100 @@
+{
+  "official": true,
+  "dataset_question_count": 50,
+  "approved_question_count": 50,
+  "answerable_question_count": 45,
+  "modes": {
+    "vector": {
+      "mode": "vector",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 0.93333333,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.91111111,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 0.96296296,
+      "average_latency_ms": 824.6,
+      "p95_latency_ms": 1305,
+      "rerank_total_tokens": 0
+    },
+    "keyword": {
+      "mode": "keyword",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 0.97777778,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.96666667,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 0.98888889,
+      "average_latency_ms": 13.32,
+      "p95_latency_ms": 20,
+      "rerank_total_tokens": 0
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.97777778,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 1.0,
+      "average_latency_ms": 741.66,
+      "p95_latency_ms": 811,
+      "rerank_total_tokens": 0
+    },
+    "hybrid_rerank": {
+      "mode": "hybrid_rerank",
+      "question_count": 50,
+      "answerable_count": 45,
+      "successful_count": 50,
+      "success_rate": 1.0,
+      "hit_at_k": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "recall_at_k": {
+        "1": 0.97777778,
+        "3": 1.0,
+        "5": 1.0,
+        "10": 1.0
+      },
+      "mrr": 1.0,
+      "average_latency_ms": 1419.08,
+      "p95_latency_ms": 1594,
+      "rerank_total_tokens": 131162
+    }
+  }
+}
