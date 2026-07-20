@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -11,7 +12,13 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
-
+    database_url: str = (
+        "postgresql+asyncpg://rag_user:change_me@localhost:5432/"
+        "knowledge_base_rag"
+    )
+    redis_url: str = "redis://localhost:6380/0"
+    storage_root: Path = Path("../storage/uploads")
+    max_upload_size_mb: int = 20
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
@@ -24,4 +31,3 @@ def get_settings() -> Settings:
     """Return a cached settings instance for the current process."""
 
     return Settings()
-

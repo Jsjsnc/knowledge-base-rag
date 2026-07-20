@@ -9,13 +9,21 @@ description = "Backend service for Knowledge Base RAG"
 readme = { text = "Knowledge Base RAG backend service.", content-type = "text/plain" }
 requires-python = ">=3.11,<3.13"
 dependencies = [
+    "alembic>=1.16,<2.0",
+    "asyncpg>=0.30,<1.0",
     "fastapi>=0.116,<1.0",
+    "pymupdf>=1.26,<2.0",
     "pydantic-settings>=2.10,<3.0",
+    "python-docx>=1.2,<2.0",
+    "python-multipart>=0.0.20,<1.0",
+    "redis>=6.4,<8.0",
+    "sqlalchemy[asyncio]>=2.0,<3.0",
     "uvicorn[standard]>=0.35,<1.0",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "aiosqlite>=0.21,<1.0",
     "httpx>=0.28,<1.0",
     "mypy>=1.17,<2.0",
     "pytest>=8.4,<9.0",
@@ -30,6 +38,10 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+asyncio_mode = "auto"
+markers = [
+    "integration: tests that require running PostgreSQL and Redis services",
+]
 
 [tool.ruff]
 target-version = "py311"
