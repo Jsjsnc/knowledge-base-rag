@@ -2,11 +2,14 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    JSON,
     BigInteger,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -14,9 +17,14 @@ from sqlalchemy import (
     Uuid,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.constants import EMBEDDING_DIMENSION
 from app.db.base import Base, TimestampMixin
+
+SOURCE_MAP_TYPE = JSON().with_variant(JSONB(), "postgresql")
+EMBEDDING_TYPE = Vector(EMBEDDING_DIMENSION).with_variant(JSON(), "sqlite")
 
 
 class DocumentStatus(StrEnum):
@@ -80,6 +88,10 @@ class DocumentVersion(Base):
     parser_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     character_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_map: Mapped[list[dict[str, object]] | None] = mapped_column(
+        SOURCE_MAP_TYPE,
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -110,3 +122,41 @@ class IngestionJob(TimestampMixin, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+
+class DocumentChunk(Base):
+    """Searchable text segment with source location and embedding."""
+
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        UniqueConstraint("document_version_id", "chunk_index", name="uq_document_chunk_index"),
+        Index(
+            "ix_document_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    document_version_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey("document_versions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    start_char: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_char: Mapped[int] = mapped_column(Integer, nullable=False)
+    character_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    estimated_token_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    heading_path: Mapped[list[str] | None] = mapped_column(SOURCE_MAP_TYPE, nullable=True)
+    embedding: Mapped[list[float]] = mapped_column(EMBEDDING_TYPE, nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )

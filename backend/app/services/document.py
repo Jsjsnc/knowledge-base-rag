@@ -7,6 +7,7 @@ from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ingestion.chunking import BoundaryAwareChunker
 from app.ingestion.exceptions import IngestionError
 from app.ingestion.parsers import parse_document
 from app.ingestion.storage import FileStorage
@@ -17,6 +18,9 @@ from app.models.document import (
     IngestionJob,
     IngestionStatus,
 )
+from app.models.knowledge_base import KnowledgeBase
+from app.rag.embeddings import EmbeddingProvider
+from app.rag.indexing import index_document_version
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,22 +33,24 @@ class IngestionResult:
 async def ingest_document(
     session: AsyncSession,
     *,
-    knowledge_base_id: UUID,
+    knowledge_base: KnowledgeBase,
     upload: UploadFile,
     storage: FileStorage,
+    chunker: BoundaryAwareChunker,
+    embedding_provider: EmbeddingProvider,
 ) -> IngestionResult:
     document_id = uuid4()
     version_id = uuid4()
     stored = await storage.save_upload(
         upload,
-        knowledge_base_id=knowledge_base_id,
+        knowledge_base_id=knowledge_base.id,
         document_id=document_id,
         version_number=1,
     )
 
     document = Document(
         id=document_id,
-        knowledge_base_id=knowledge_base_id,
+        knowledge_base_id=knowledge_base.id,
         display_name=stored.original_filename,
         status=DocumentStatus.UPLOADED,
     )
@@ -87,6 +93,16 @@ async def ingest_document(
         version.parser_name = parsed.parser_name
         version.page_count = parsed.page_count
         version.character_count = parsed.character_count
+        version.source_map = [span.to_dict() for span in parsed.source_spans]
+        await index_document_version(
+            session,
+            version=version,
+            parsed=parsed,
+            chunker=chunker,
+            embedding_provider=embedding_provider,
+        )
+        knowledge_base.embedding_model = embedding_provider.model_name
+        knowledge_base.embedding_dimension = embedding_provider.dimension
         document.status = DocumentStatus.READY
         job.status = IngestionStatus.COMPLETED
     except IngestionError as error:

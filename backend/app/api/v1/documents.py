@@ -6,13 +6,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import get_db_session
+from app.ingestion.chunking import BoundaryAwareChunker
 from app.ingestion.exceptions import (
+    EmbeddingProviderError,
     FileTooLargeError,
     InvalidFileContentError,
     UnsupportedFileTypeError,
 )
 from app.ingestion.storage import FileStorage
 from app.models.document import Document
+from app.rag.embeddings import create_embedding_provider
 from app.schemas.document import (
     DocumentContentResponse,
     DocumentDetailResponse,
@@ -48,11 +51,21 @@ async def upload_document(
     settings = get_settings()
     storage = FileStorage(settings.storage_root, settings.max_upload_size_mb)
     try:
+        chunker = BoundaryAwareChunker(settings.chunk_size, settings.chunk_overlap)
+        embedding_provider = create_embedding_provider(settings)
+    except (ValueError, EmbeddingProviderError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    try:
         result = await document_service.ingest_document(
             session,
-            knowledge_base_id=knowledge_base_id,
+            knowledge_base=knowledge_base,
             upload=file,
             storage=storage,
+            chunker=chunker,
+            embedding_provider=embedding_provider,
         )
     except UnsupportedFileTypeError as error:
         raise HTTPException(

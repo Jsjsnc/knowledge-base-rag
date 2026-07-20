@@ -101,6 +101,20 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert content_response.status_code == 200
             assert "Invoices are required" in content_response.json()["text"]
 
+            search_response = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={"query": "invoice reimbursement", "top_k": 3},
+            )
+            assert search_response.status_code == 200
+            search_payload = search_response.json()
+            assert search_payload["embedding_model"] == "local-hash-v1"
+            assert search_payload["results"]
+            assert search_payload["results"][0]["document_id"] == (
+                payload["document"]["id"]
+            )
+            assert "Invoices are required" in search_payload["results"][0]["content"]
+            assert search_payload["results"][0]["score"] > 0
+
             job_response = client.get(
                 f"/api/v1/ingestion-jobs/{payload['ingestion_job']['id']}"
             )

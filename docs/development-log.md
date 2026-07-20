@@ -173,3 +173,55 @@
 - 创建`document_chunks`表并保存页码、标题路径及字符位置。
 - 接入统一Embedding Provider接口。
 - 将分块向量写入pgvector并实现基础向量检索。
+
+## 2026-07-20：M1.2 分块、Embedding与基础向量检索
+
+### 本板块目标
+
+- 将解析文本转换为来源可追踪的向量分块。
+- 建立可替换Embedding接口并实现真实pgvector Top K检索。
+
+### 已完成
+
+- 解析器新增PDF页码、Markdown/DOCX标题路径和稳定字符范围映射。
+- 实现边界感知分块器，支持可配置分块长度和重叠。
+- 新增`document_chunks`表、1024维vector列和HNSW余弦索引。
+- 实现本地Hash Embedding Provider用于离线开发和测试。
+- 实现OpenAI兼容Embedding Provider，支持批量请求、Bearer鉴权、超时、结果排序和维度校验。
+- 文档上传成功后自动完成分块、Embedding和pgvector写入。
+- 知识库记录当前Embedding模型和维度，阻止使用不同模型直接查询旧索引。
+- 新增知识库向量检索API，返回分数、分块正文、文档版本、页码、标题路径和字符范围。
+
+### 实际测试结果
+
+- 完整测试（含真实PostgreSQL向量检索）：`17 passed, 1 warning in 1.30s`。
+- 默认单元测试：`14 passed, 2 skipped, 1 warning`。
+- PostgreSQL集成测试：文档上传、自动分块、1024维向量写入、查询向量生成、
+  pgvector检索及来源命中全部通过。
+- OpenAI兼容Provider使用HTTP Mock完成接口契约测试，不消耗外部模型额度。
+- Ruff：`All checks passed!`。
+- mypy：`Success: no issues found in 35 source files`。
+- Alembic当前版本：`20260720_0003 (head)`。
+- 第三个迁移回退及恢复：通过。
+- Alembic模型差异：`No new upgrade operations detected.`。
+
+### 关键设计
+
+- 数据库固定1024维以获得简单、可索引且可复现的向量模式；模型可替换但维度必须一致。
+- 分块直接保存原始字符偏移，引用位置不依赖模糊文本匹配。
+- HNSW使用`vector_cosine_ops`，查询分数为`1 - cosine_distance`。
+- 本地Hash Provider明确只作为工程测试替身，不能产生项目评测或简历指标。
+
+### 已知问题
+
+- 尚未使用真实语义Embedding模型测量召回效果。
+- 只有向量检索，尚未实现关键词检索、混合检索和Rerank。
+- 分块长度以字符计算，Token数量暂时只是估算值。
+- Embedding仍在上传请求中同步执行。
+
+### 下一步
+
+- 配置真实1024维Embedding服务并重建示例知识库。
+- 实现查询改写接口和基础上下文组装。
+- 接入统一LLM Provider，生成带来源引用的回答。
+- 增加相似度阈值和无答案拒答策略。

@@ -2,8 +2,8 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M1 文档摄取阶段。知识库CRUD、版本化文件上传以及PDF、DOCX、Markdown
-> 解析已完成，下一步进入文本清洗、分块、Embedding和向量索引。
+> 当前状态：M1 基础RAG检索阶段。知识库CRUD、版本化文档摄取、来源感知分块、
+> Embedding、pgvector HNSW索引和向量检索已完成，下一步进入上下文组装与回答生成。
 
 ## 项目目标
 
@@ -37,6 +37,7 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - `GET /api/v1/documents/{id}`：查询文档及版本信息
 - `GET /api/v1/document-versions/{id}/content`：查看解析文本
 - `GET /api/v1/ingestion-jobs/{id}`：查询摄取任务状态
+- `POST /api/v1/knowledge-bases/{id}/search`：执行基础向量检索
 - `GET /docs`：Swagger UI
 - `GET /redoc`：ReDoc
 
@@ -137,6 +138,41 @@ python -m alembic -c alembic.ini upgrade head
 
 可直接用于上传测试的合成资料见
 [差旅与费用报销制度示例](data/samples/synthetic-expense-policy.md)。
+
+## 分块、Embedding与向量检索
+
+上传文档成功后，系统会自动执行：
+
+```text
+解析文本
+→ 保存页码、标题路径和字符范围
+→ 按自然边界分块并添加重叠
+→ 批量生成1024维Embedding
+→ 写入pgvector
+→ 使用HNSW余弦索引检索
+```
+
+默认参数：
+
+- 分块长度：800字符
+- 分块重叠：120字符
+- 向量维度：1024
+- 默认返回：Top 5
+
+本地开发默认使用`local_hash` Provider。它是可重复的词法特征哈希，只用于跑通离线工程流程和自动化测试，不具备真实语义理解能力，禁止用于项目评测或简历指标。
+
+接入支持1024维输出的OpenAI兼容Embedding服务时，在本地`.env`配置：
+
+```dotenv
+EMBEDDING_PROVIDER=openai_compatible
+EMBEDDING_BASE_URL=https://your-provider.example/v1
+EMBEDDING_API_KEY=your-local-secret
+EMBEDDING_MODEL=your-embedding-model
+EMBEDDING_DIMENSION=1024
+```
+
+切换Embedding模型后必须重新摄取或重建知识库索引，不能混用旧向量。实现细节见
+[向量索引与检索设计](docs/rag-indexing.md)。
 
 ## 开发记录
 

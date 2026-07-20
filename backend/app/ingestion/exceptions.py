@@ -23,3 +23,10 @@ class DocumentParseError(IngestionError):
 class EmptyDocumentError(DocumentParseError):
     code = "EMPTY_DOCUMENT"
 
+
+class EmbeddingProviderError(IngestionError):
+    code = "EMBEDDING_PROVIDER_ERROR"
+
+
+class IndexingError(IngestionError):
+    code = "INDEXING_ERROR"

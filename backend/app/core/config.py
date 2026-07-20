@@ -19,6 +19,15 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6380/0"
     storage_root: Path = Path("../storage/uploads")
     max_upload_size_mb: int = 20
+    chunk_size: int = 800
+    chunk_overlap: int = 120
+    embedding_provider: str = "local_hash"
+    embedding_model: str = "local-hash-v1"
+    embedding_dimension: int = 1024
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
+    embedding_timeout_seconds: float = 60.0
+    retrieval_top_k: int = 5
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",

@@ -79,5 +79,31 @@
 knowledge_bases
 └── documents
     └── document_versions
-        └── ingestion_jobs
+        ├── ingestion_jobs
+        └── document_chunks
 ```
+
+## document_chunks
+
+保存来源可追踪的文本分块和固定1024维Embedding，是基础向量检索的核心表。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | UUID | 分块唯一标识 |
+| `document_version_id` | UUID | 所属不可变文档版本 |
+| `chunk_index` | INTEGER | 版本内部顺序，从0开始 |
+| `content` | TEXT | 分块文本 |
+| `start_char` / `end_char` | INTEGER | 在完整解析文本中的半开字符范围 |
+| `character_count` | INTEGER | 字符数 |
+| `estimated_token_count` | INTEGER | 按字符估算的Token数量，不用于计费 |
+| `page_start` / `page_end` | INTEGER | PDF来源页码范围 |
+| `heading_path` | JSONB | Markdown或DOCX标题层级 |
+| `embedding` | VECTOR(1024) | 分块向量 |
+| `embedding_model` | VARCHAR(200) | 生成向量的模型标识 |
+| `created_at` | TIMESTAMPTZ | 索引创建时间 |
+
+索引：
+
+- `document_version_id`使用B-tree索引。
+- `embedding`使用HNSW和`vector_cosine_ops`索引。
+- `document_version_id + chunk_index`使用唯一约束，保证幂等重建。

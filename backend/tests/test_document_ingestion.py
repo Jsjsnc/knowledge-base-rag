@@ -27,6 +27,7 @@ def test_parse_markdown(tmp_path: Path) -> None:
     assert parsed.parser_name == "markdown-utf8"
     assert "Employees need approval" in parsed.text
     assert parsed.page_count is None
+    assert parsed.source_spans[0].heading_path == ("Travel Policy",)
 
 
 def test_parse_pdf(tmp_path: Path) -> None:
@@ -42,6 +43,7 @@ def test_parse_pdf(tmp_path: Path) -> None:
     assert parsed.parser_name == "pymupdf"
     assert "Expense policy requires an invoice" in parsed.text
     assert parsed.page_count == 1
+    assert parsed.source_spans[0].page_number == 1
 
 
 def test_parse_docx_paragraphs_and_tables(tmp_path: Path) -> None:
@@ -58,6 +60,7 @@ def test_parse_docx_paragraphs_and_tables(tmp_path: Path) -> None:
     assert parsed.parser_name == "python-docx"
     assert "Reimbursement Policy" in parsed.text
     assert "Limit\t5000" in parsed.text
+    assert parsed.source_spans
 
 
 @pytest.mark.asyncio
@@ -121,4 +124,3 @@ async def test_storage_rejects_fake_pdf(tmp_path: Path) -> None:
             document_id=uuid4(),
             version_number=1,
         )
-
