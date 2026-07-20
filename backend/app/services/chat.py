@@ -1,0 +1,430 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from time import perf_counter
+from uuid import UUID
+
+from sqlalchemy import case, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.models.chat import (
+    Conversation,
+    Message,
+    MessageCitation,
+    MessageRole,
+    ModelCallLog,
+    ModelCallStatus,
+)
+from app.models.knowledge_base import KnowledgeBase
+from app.rag.answering import (
+    REFUSAL_ANSWER,
+    ContextSource,
+    HistoryMessage,
+    assemble_context,
+    build_answer_messages,
+    validate_answer_citations,
+)
+from app.rag.embeddings import EmbeddingProvider
+from app.rag.exceptions import (
+    ConversationNotFoundError,
+    ConversationScopeError,
+    KnowledgeBaseIndexMismatchError,
+    LLMProviderError,
+)
+from app.rag.llms import LLMCompletion, LLMProvider
+from app.services.retrieval import vector_search
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerResult:
+    conversation: Conversation
+    user_message: Message
+    assistant_message: Message
+    citations: tuple[MessageCitation, ...]
+    model_call: ModelCallLog | None
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationMessageResult:
+    message: Message
+    citations: tuple[MessageCitation, ...]
+    model_call: ModelCallLog | None
+
+
+async def answer_question(
+    session: AsyncSession,
+    *,
+    knowledge_base: KnowledgeBase,
+    question: str,
+    conversation_id: UUID | None,
+    top_k: int,
+    embedding_provider: EmbeddingProvider,
+    llm_provider: LLMProvider,
+    settings: Settings,
+) -> AnswerResult:
+    if knowledge_base.embedding_model not in {None, embedding_provider.model_name}:
+        raise KnowledgeBaseIndexMismatchError(
+            "Knowledge base must be reindexed with the configured embedding model"
+        )
+
+    conversation = await _get_or_create_conversation(
+        session,
+        knowledge_base_id=knowledge_base.id,
+        conversation_id=conversation_id,
+        first_question=question,
+    )
+    history = await _load_history(
+        session,
+        conversation_id=conversation.id,
+        limit=settings.rag_history_message_limit,
+    )
+    turn_index = await _next_turn_index(session, conversation_id=conversation.id)
+    user_message = Message(
+        conversation_id=conversation.id,
+        role=MessageRole.USER,
+        turn_index=turn_index,
+        content=question,
+    )
+    conversation.updated_at = datetime.now(UTC)
+    session.add(user_message)
+    await session.commit()
+    await session.refresh(user_message)
+
+    query_embedding = await embedding_provider.embed_query(question)
+    results = await vector_search(
+        session,
+        knowledge_base_id=knowledge_base.id,
+        query_embedding=query_embedding,
+        embedding_model=embedding_provider.model_name,
+        top_k=top_k,
+    )
+    relevant_results = [
+        result
+        for result in results
+        if result.score >= settings.rag_min_relevance_score
+    ]
+    if not relevant_results:
+        return await _persist_refusal(
+            session,
+            conversation=conversation,
+            user_message=user_message,
+            turn_index=turn_index,
+            reason="INSUFFICIENT_RETRIEVAL_SCORE",
+        )
+
+    context = assemble_context(
+        relevant_results,
+        max_chars=settings.rag_context_max_chars,
+    )
+    if not context.sources:
+        return await _persist_refusal(
+            session,
+            conversation=conversation,
+            user_message=user_message,
+            turn_index=turn_index,
+            reason="EMPTY_CONTEXT",
+        )
+
+    messages = build_answer_messages(
+        question=question,
+        context=context,
+        history=history,
+    )
+    started_at = perf_counter()
+    try:
+        completion = await llm_provider.complete(messages)
+    except LLMProviderError as error:
+        latency_ms = _elapsed_ms(started_at)
+        session.add(
+            ModelCallLog(
+                conversation_id=conversation.id,
+                provider=llm_provider.provider_name,
+                model=llm_provider.model_name,
+                status=ModelCallStatus.FAILED,
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                latency_ms=latency_ms,
+                estimated_cost=Decimal("0"),
+                cost_currency=settings.llm_cost_currency,
+                error_code=error.code,
+                error_message=str(error)[:1000],
+            )
+        )
+        await session.commit()
+        raise
+
+    latency_ms = _elapsed_ms(started_at)
+    validation = validate_answer_citations(
+        completion.content,
+        available_source_indices={source.source_index for source in context.sources},
+    )
+    if not validation.is_valid:
+        reason = (
+            "MODEL_INSUFFICIENT_EVIDENCE"
+            if validation.model_reported_insufficient_evidence
+            else "INVALID_MODEL_CITATIONS"
+        )
+        answer = REFUSAL_ANSWER
+        is_refusal = True
+        cited_sources: tuple[ContextSource, ...] = ()
+    else:
+        reason = None
+        answer = completion.content
+        is_refusal = False
+        sources_by_index = {
+            source.source_index: source for source in context.sources
+        }
+        cited_sources = tuple(
+            sources_by_index[index] for index in validation.cited_indices
+        )
+
+    assistant_message = Message(
+        conversation_id=conversation.id,
+        role=MessageRole.ASSISTANT,
+        turn_index=turn_index,
+        content=answer,
+        is_refusal=is_refusal,
+        refusal_reason=reason,
+    )
+    conversation.updated_at = datetime.now(UTC)
+    session.add(assistant_message)
+    await session.flush()
+
+    citations = tuple(
+        _citation_from_source(message_id=assistant_message.id, source=source)
+        for source in cited_sources
+    )
+    session.add_all(citations)
+    model_call = _successful_model_call(
+        conversation_id=conversation.id,
+        message_id=assistant_message.id,
+        provider=llm_provider,
+        completion=completion,
+        latency_ms=latency_ms,
+        settings=settings,
+    )
+    session.add(model_call)
+    await session.commit()
+    await session.refresh(assistant_message)
+    await session.refresh(model_call)
+    return AnswerResult(
+        conversation=conversation,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        citations=citations,
+        model_call=model_call,
+    )
+
+
+async def get_conversation(
+    session: AsyncSession,
+    conversation_id: UUID,
+) -> Conversation | None:
+    return await session.get(Conversation, conversation_id)
+
+
+async def list_conversation_messages(
+    session: AsyncSession,
+    *,
+    conversation_id: UUID,
+) -> list[ConversationMessageResult]:
+    role_order = case((Message.role == MessageRole.USER, 0), else_=1)
+    message_rows = await session.scalars(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.turn_index, role_order)
+    )
+    messages = list(message_rows.all())
+    if not messages:
+        return []
+
+    message_ids = [message.id for message in messages]
+    citation_rows = await session.scalars(
+        select(MessageCitation)
+        .where(MessageCitation.message_id.in_(message_ids))
+        .order_by(MessageCitation.source_index)
+    )
+    citations_by_message: dict[UUID, list[MessageCitation]] = {}
+    for citation in citation_rows.all():
+        citations_by_message.setdefault(citation.message_id, []).append(citation)
+
+    call_rows = await session.scalars(
+        select(ModelCallLog)
+        .where(ModelCallLog.message_id.in_(message_ids))
+        .order_by(ModelCallLog.created_at)
+    )
+    calls_by_message = {
+        call.message_id: call
+        for call in call_rows.all()
+        if call.message_id is not None
+    }
+    return [
+        ConversationMessageResult(
+            message=message,
+            citations=tuple(citations_by_message.get(message.id, [])),
+            model_call=calls_by_message.get(message.id),
+        )
+        for message in messages
+    ]
+
+
+async def _get_or_create_conversation(
+    session: AsyncSession,
+    *,
+    knowledge_base_id: UUID,
+    conversation_id: UUID | None,
+    first_question: str,
+) -> Conversation:
+    if conversation_id is None:
+        conversation = Conversation(
+            knowledge_base_id=knowledge_base_id,
+            title=first_question.strip()[:200],
+        )
+        session.add(conversation)
+        await session.commit()
+        await session.refresh(conversation)
+        return conversation
+
+    existing_conversation = await session.scalar(
+        select(Conversation)
+        .where(Conversation.id == conversation_id)
+        .with_for_update()
+    )
+    if existing_conversation is None:
+        raise ConversationNotFoundError("Conversation not found")
+    if existing_conversation.knowledge_base_id != knowledge_base_id:
+        raise ConversationScopeError(
+            "Conversation does not belong to the requested knowledge base"
+        )
+    return existing_conversation
+
+
+async def _load_history(
+    session: AsyncSession,
+    *,
+    conversation_id: UUID,
+    limit: int,
+) -> list[HistoryMessage]:
+    if limit <= 0:
+        return []
+    role_order = case((Message.role == MessageRole.USER, 0), else_=1)
+    rows = await session.scalars(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.turn_index.desc(), role_order.desc())
+        .limit(limit)
+    )
+    messages = list(reversed(rows.all()))
+    return [
+        HistoryMessage(
+            role="user" if message.role == MessageRole.USER else "assistant",
+            content=message.content,
+        )
+        for message in messages
+    ]
+
+
+async def _persist_refusal(
+    session: AsyncSession,
+    *,
+    conversation: Conversation,
+    user_message: Message,
+    turn_index: int,
+    reason: str,
+) -> AnswerResult:
+    assistant_message = Message(
+        conversation_id=conversation.id,
+        role=MessageRole.ASSISTANT,
+        turn_index=turn_index,
+        content=REFUSAL_ANSWER,
+        is_refusal=True,
+        refusal_reason=reason,
+    )
+    conversation.updated_at = datetime.now(UTC)
+    session.add(assistant_message)
+    await session.commit()
+    await session.refresh(assistant_message)
+    return AnswerResult(
+        conversation=conversation,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        citations=(),
+        model_call=None,
+    )
+
+
+async def _next_turn_index(
+    session: AsyncSession,
+    *,
+    conversation_id: UUID,
+) -> int:
+    value = await session.scalar(
+        select(func.coalesce(func.max(Message.turn_index), 0) + 1).where(
+            Message.conversation_id == conversation_id
+        )
+    )
+    return int(value or 1)
+
+
+def _citation_from_source(
+    *,
+    message_id: UUID,
+    source: ContextSource,
+) -> MessageCitation:
+    result = source.result
+    return MessageCitation(
+        message_id=message_id,
+        document_chunk_id=result.chunk_id,
+        source_index=source.source_index,
+        document_id=result.document_id,
+        document_version_id=result.document_version_id,
+        document_name=result.document_name,
+        content=source.content,
+        score=result.score,
+        start_char=result.start_char,
+        end_char=result.end_char,
+        page_start=result.page_start,
+        page_end=result.page_end,
+        heading_path=result.heading_path,
+    )
+
+
+def _successful_model_call(
+    *,
+    conversation_id: UUID,
+    message_id: UUID,
+    provider: LLMProvider,
+    completion: LLMCompletion,
+    latency_ms: int,
+    settings: Settings,
+) -> ModelCallLog:
+    return ModelCallLog(
+        conversation_id=conversation_id,
+        message_id=message_id,
+        provider=provider.provider_name,
+        model=provider.model_name,
+        status=ModelCallStatus.SUCCEEDED,
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
+        total_tokens=completion.total_tokens,
+        latency_ms=latency_ms,
+        estimated_cost=_estimate_cost(completion, settings=settings),
+        cost_currency=settings.llm_cost_currency,
+        provider_request_id=completion.provider_request_id,
+    )
+
+
+def _estimate_cost(completion: LLMCompletion, *, settings: Settings) -> Decimal:
+    raw_cost = (
+        Decimal(completion.input_tokens)
+        * settings.llm_input_cost_per_million_tokens
+        + Decimal(completion.output_tokens)
+        * settings.llm_output_cost_per_million_tokens
+    ) / Decimal(1_000_000)
+    return raw_cost.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+
+
+def _elapsed_ms(started_at: float) -> int:
+    return max(0, round((perf_counter() - started_at) * 1000))

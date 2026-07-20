@@ -1,6 +1,8 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,8 +28,26 @@ class Settings(BaseSettings):
     embedding_dimension: int = 1024
     embedding_base_url: str = ""
     embedding_api_key: str = ""
-    embedding_timeout_seconds: float = 60.0
-    retrieval_top_k: int = 5
+    embedding_timeout_seconds: float = Field(default=60.0, gt=0)
+    llm_provider: str = "openai_compatible"
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_timeout_seconds: float = Field(default=90.0, gt=0)
+    llm_temperature: float = Field(default=0.1, ge=0, le=2)
+    llm_input_cost_per_million_tokens: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+    )
+    llm_output_cost_per_million_tokens: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+    )
+    llm_cost_currency: str = Field(default="CNY", min_length=1, max_length=10)
+    retrieval_top_k: int = Field(default=5, ge=1, le=50)
+    rag_min_relevance_score: float = Field(default=0.35, ge=0, le=1)
+    rag_context_max_chars: int = Field(default=12000, ge=200)
+    rag_history_message_limit: int = Field(default=6, ge=0, le=100)
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",

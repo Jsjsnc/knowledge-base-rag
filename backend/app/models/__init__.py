@@ -1,5 +1,13 @@
 """SQLAlchemy model registry used by Alembic."""
 
+from app.models.chat import (
+    Conversation,
+    Message,
+    MessageCitation,
+    MessageRole,
+    ModelCallLog,
+    ModelCallStatus,
+)
 from app.models.document import (
     Document,
     DocumentChunk,
@@ -11,6 +19,7 @@ from app.models.document import (
 from app.models.knowledge_base import KnowledgeBase
 
 __all__ = [
+    "Conversation",
     "Document",
     "DocumentChunk",
     "DocumentStatus",
@@ -18,4 +27,9 @@ __all__ = [
     "IngestionJob",
     "IngestionStatus",
     "KnowledgeBase",
+    "Message",
+    "MessageCitation",
+    "MessageRole",
+    "ModelCallLog",
+    "ModelCallStatus",
 ]

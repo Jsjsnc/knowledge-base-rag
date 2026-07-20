@@ -21,6 +21,7 @@ from app.schemas.document import (
     DocumentDetailResponse,
     DocumentRead,
     DocumentUploadResponse,
+    DocumentVersionRead,
     IngestionJobRead,
 )
 from app.services import document as document_service
@@ -85,8 +86,8 @@ async def upload_document(
 
     return DocumentUploadResponse(
         document=DocumentRead.model_validate(result.document),
-        version=result.version,
-        ingestion_job=result.job,
+        version=DocumentVersionRead.model_validate(result.version),
+        ingestion_job=IngestionJobRead.model_validate(result.job),
     )
 
 
@@ -128,7 +129,10 @@ async def get_document(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     versions = await document_service.list_document_versions(session, document_id)
-    return DocumentDetailResponse(document=document, versions=versions)
+    return DocumentDetailResponse(
+        document=DocumentRead.model_validate(document),
+        versions=[DocumentVersionRead.model_validate(version) for version in versions],
+    )
 
 
 @router.get(
