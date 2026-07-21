@@ -84,11 +84,14 @@ evaluation-results/answer-quality/<run-id>/
 ```powershell
 .\scripts\run-answer-pilot.ps1 `
   -KnowledgeBaseId <V2知识库UUID> `
+  -ApiToken $env:EVALUATION_API_TOKEN `
   -ConfirmPaidRun
 ```
 
 脚本会检查模型配置、在后台临时启动FastAPI、执行4道可回答题和1道无答案题，然后停止服务。
 它把`Limit`限制在1到10，不能误用于50题正式运行。
+JWT可通过`-ApiToken`传入或提前写入当前进程的`EVALUATION_API_TOKEN`；它只进入HTTP请求头，
+不会保存到`config.json`、逐题结果或报告。
 
 人工检查试跑的`raw_results.jsonl`后，完整50题使用已经启动的API执行：
 

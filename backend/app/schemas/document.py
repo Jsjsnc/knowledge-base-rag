@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.document import DocumentStatus, IngestionStatus
+from app.models.document import DocumentStatus, DocumentVisibility, IngestionStatus
 
 
 class DocumentRead(BaseModel):
@@ -13,6 +13,7 @@ class DocumentRead(BaseModel):
     knowledge_base_id: UUID
     display_name: str
     status: DocumentStatus
+    visibility: DocumentVisibility
     created_at: datetime
     updated_at: datetime
 

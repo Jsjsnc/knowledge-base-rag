@@ -13,6 +13,11 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import (
+    CurrentUser,
+    require_document_read_access,
+    require_knowledge_base_access,
+)
 from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.ingestion.chunking import BoundaryAwareChunker
@@ -28,6 +33,7 @@ from app.ingestion.exceptions import (
 )
 from app.ingestion.storage import FileStorage
 from app.ingestion.web import create_web_page_fetcher
+from app.models.access import KnowledgeBaseRole
 from app.models.document import Document
 from app.rag.embeddings import create_embedding_provider
 from app.schemas.document import (
@@ -40,7 +46,6 @@ from app.schemas.document import (
     WebPageIngestRequest,
 )
 from app.services import document as document_service
-from app.services import knowledge_base as knowledge_base_service
 from app.services.retrieval_cache import RetrievalCache
 from app.tasks.ingestion import enqueue_ingestion_job
 
@@ -58,17 +63,19 @@ async def upload_document(
     knowledge_base_id: UUID,
     request: Request,
     session: DatabaseSession,
+    current_user: CurrentUser,
     file: Annotated[
         UploadFile,
         File(description="PDF、DOCX、XLSX、HTML或Markdown文件"),
     ],
 ) -> DocumentUploadResponse:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
+    access = await require_knowledge_base_access(
         session,
-        knowledge_base_id,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
+        roles={KnowledgeBaseRole.OWNER, KnowledgeBaseRole.EDITOR},
     )
-    if knowledge_base is None:
-        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    knowledge_base = access.knowledge_base
 
     settings = get_settings()
     storage = FileStorage(settings.storage_root, settings.max_upload_size_mb)
@@ -137,13 +144,15 @@ async def ingest_web_page(
     payload: WebPageIngestRequest,
     request: Request,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> DocumentUploadResponse:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
+    access = await require_knowledge_base_access(
         session,
-        knowledge_base_id,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
+        roles={KnowledgeBaseRole.OWNER, KnowledgeBaseRole.EDITOR},
     )
-    if knowledge_base is None:
-        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    knowledge_base = access.knowledge_base
 
     settings = get_settings()
     storage = FileStorage(settings.storage_root, settings.max_upload_size_mb)
@@ -221,18 +230,19 @@ async def ingest_web_page(
 async def list_documents(
     knowledge_base_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[Document]:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
+    access = await require_knowledge_base_access(
         session,
-        knowledge_base_id,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
     )
-    if knowledge_base is None:
-        raise HTTPException(status_code=404, detail="Knowledge base not found")
     return await document_service.list_documents(
         session,
         knowledge_base_id=knowledge_base_id,
+        document_ids=access.allowed_document_ids,
         offset=offset,
         limit=limit,
     )
@@ -246,10 +256,13 @@ async def list_documents(
 async def get_document(
     document_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> DocumentDetailResponse:
-    document = await document_service.get_document(session, document_id)
-    if document is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+    document, _ = await require_document_read_access(
+        session,
+        document_id=document_id,
+        user=current_user,
+    )
     versions = await document_service.list_document_versions(session, document_id)
     return DocumentDetailResponse(
         document=DocumentRead.model_validate(document),
@@ -265,10 +278,16 @@ async def get_document(
 async def get_document_content(
     version_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> DocumentContentResponse:
     version = await document_service.get_document_version(session, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="Document version not found")
+    await require_document_read_access(
+        session,
+        document_id=version.document_id,
+        user=current_user,
+    )
     if version.extracted_text is None or version.parser_name is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -292,10 +311,19 @@ async def get_document_content(
 async def get_ingestion_job(
     job_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> IngestionJobRead:
     job = await document_service.get_ingestion_job(session, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Ingestion job not found")
+    version = await document_service.get_document_version(session, job.document_version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Ingestion job not found")
+    await require_document_read_access(
+        session,
+        document_id=version.document_id,
+        user=current_user,
+    )
     return IngestionJobRead.model_validate(job)
 
 
@@ -307,10 +335,21 @@ async def get_ingestion_job(
 async def retry_ingestion_job(
     job_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> IngestionJobRead:
     job = await document_service.get_ingestion_job(session, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Ingestion job not found")
+    version = await document_service.get_document_version(session, job.document_version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Ingestion job not found")
+    _, access = await require_document_read_access(
+        session,
+        document_id=version.document_id,
+        user=current_user,
+    )
+    if not access.can_edit:
+        raise HTTPException(status_code=403, detail="Insufficient document permission")
     if job.status.value != "FAILED":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -896,3 +896,56 @@
 - 网络恢复后运行`docker compose up -d --build worker`并检查Worker日志与健康状态。
 - 进入M5用户、JWT、知识库成员与文档权限，随后让缓存键使用真实权限范围。
 - 权限稳定后开发Vue 3文档管理、任务进度和问答演示页面。
+
+## 2026-07-21：M5 JWT认证与文档权限
+
+### 本板块目标
+
+- 加入本地账号、密码安全存储和JWT认证，使业务接口具备明确用户身份。
+- 实现知识库角色、受限文档授权和会话隔离，并将权限过滤落实到检索查询层。
+- 让Redis检索缓存和评测工具适配权限模型，避免缓存越权和评测链路中断。
+
+### 已完成
+
+- 新增本地账号注册、OAuth2 Password Form登录和当前用户接口；密码使用Argon2哈希，Access Token使用
+  HS256 JWT并包含签发时间、过期时间、Token类型和用户ID。
+- 新增`OWNER/EDITOR/VIEWER`知识库成员模型：创建者自动成为OWNER，最后一个OWNER不能删除或降级。
+- 新增`KNOWLEDGE_BASE/RESTRICTED`文档可见性和VIEWER显式授权；OWNER与EDITOR保持管理权限。
+- 非成员访问资源返回404；VIEWER不能上传或重试摄取任务；成员和文档权限接口按角色保护。
+- 向量检索和关键词检索SQL都接收允许文档ID集合，Chat链路复用同一权限结果，禁止先检索后过滤。
+- 会话新增所有者ID，创建、继续和历史查询均校验当前用户；迁移前的空所有者会话不会自动暴露。
+- 移除成员时清理该知识库下的显式文档授权；会话保留审计，但非成员不能继续读取历史。
+- 检索缓存从`public`改为`user:{user_id}`范围；成员或文档权限变化递增知识库缓存版本。
+- 旧知识库认领接口默认关闭，只能通过`ALLOW_LEGACY_KNOWLEDGE_BASE_CLAIM=true`临时启用。
+- 评测CLI的`prepare/run/run-answers`支持JWT；Token只进入Authorization请求头，不写入评测产物。
+- `prepare`支持异步上传后的任务轮询，只有所有文档达到`COMPLETED`才开始检索评测。
+- 两个付费评测PowerShell脚本支持`-ApiToken`或`EVALUATION_API_TOKEN`，继续保留显式付费确认门禁。
+- Alembic迁移升级至`20260721_0010`，新增用户、成员、文档授权、文档可见性及会话所有者结构。
+
+### 自动化验证
+
+- 认证单元测试覆盖Argon2不保存明文、JWT往返、过期及篡改Token拒绝。
+- 评测Mock测试覆盖Bearer请求头、异步摄取轮询，以及Token不进入配置文件。
+- PostgreSQL/Redis集成测试覆盖重复用户名、错误密码、缺失Token、三种角色、受限文档、显式授权、
+  非成员隐藏、成员撤销、旧授权不恢复、会话用户隔离、权限变化缓存失效，以及最后OWNER删除/降级保护。
+- 默认离线测试：`67 passed, 9 skipped, 1 warning in 3.38s`。
+- 完整集成测试：`76 passed, 1 warning in 10.78s`。
+- Ruff：`All checks passed!`；mypy：`Success: no issues found in 70 source files`。
+- Alembic：`20260721_0010 (head)`，`alembic check`无待生成迁移。
+- 两个PowerShell评测脚本均通过语法解析。
+- 所有自动化测试使用本地Provider或Stub，没有调用百炼、消耗模型额度或生成新的效果指标。
+
+### 当前边界
+
+- 当前是单体应用内的本地账号系统，不包含Refresh Token、密码找回、邮箱验证、SSO和组织级角色。
+- JWT吊销依赖短有效期和用户停用；尚未实现Token黑名单。修改`JWT_SECRET`会使全部旧Token失效。
+- 权限变更依赖Redis版本号使缓存失效；Redis失效操作失败时，旧键可能保留到TTL，但数据库查询始终
+  应用权限过滤，新请求不因缓存故障跳过鉴权。
+- 旧知识库认领只用于迁移，默认关闭，不是普通用户功能。
+- Starlette测试客户端仍有一条上游弃用警告，不影响当前功能，后续依赖升级时处理。
+
+### 下一步
+
+- 进入M6 Vue 3前端MVP：登录、知识库列表、文档上传与摄取进度、检索调试和带引用问答。
+- 前端完成后补充Docker一键启动、演示截图和演示流程，形成第一版可公开展示闭环。
+- 不自动执行50题正式付费回答评测；在UI和部署稳定后再由用户确认预算并运行。

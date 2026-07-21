@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
+    jwt_secret: SecretStr = SecretStr("change_me_to_a_long_random_value")
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=60, ge=5, le=10080)
+    allow_legacy_knowledge_base_claim: bool = False
     database_url: str = "postgresql+asyncpg://rag_user:change_me@localhost:5432/knowledge_base_rag"
     redis_url: str = "redis://localhost:16380/0"
     storage_root: Path = Path("../storage/uploads")

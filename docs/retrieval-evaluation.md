@@ -91,6 +91,17 @@ python -m app.evaluation.cli validate
 
 创建一个全新的评测知识库并上传6份合成制度：
 
+先登录评测账号并把JWT放入当前终端；运行器也支持显式`--api-token`，但不会把Token写入任何评测产物：
+
+```powershell
+$login = Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/api/v1/auth/login `
+  -ContentType "application/x-www-form-urlencoded" `
+  -Body @{ username = "evaluation"; password = "replace-with-your-password" }
+$env:EVALUATION_API_TOKEN = $login.access_token
+```
+
 ```powershell
 cd backend
 python -m app.evaluation.cli prepare `
@@ -98,6 +109,7 @@ python -m app.evaluation.cli prepare `
 ```
 
 记录命令输出的`knowledge_base_id`。上传会调用真实Embedding并产生费用。不要复用由其他Embedding模型建立的旧索引。
+异步摄取启用时，`prepare`会轮询每个任务直到`COMPLETED`；失败或超时会终止实验，不会对未完成索引开始评测。
 
 人工审核未完成前，只能运行草稿实验：
 

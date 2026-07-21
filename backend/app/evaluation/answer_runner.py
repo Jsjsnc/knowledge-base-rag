@@ -64,6 +64,7 @@ async def run_answer_evaluation(
     judge_input_cost_per_million_tokens: Decimal,
     judge_output_cost_per_million_tokens: Decimal,
     cost_currency: str,
+    api_token: str | None = None,
     experiment_context: dict[str, object] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     now: datetime | None = None,
@@ -114,6 +115,11 @@ async def run_answer_evaluation(
         base_url=base_url.rstrip("/"),
         timeout=timeout_seconds,
         transport=transport,
+        headers=(
+            {"Authorization": f"Bearer {api_token.strip()}"}
+            if api_token and api_token.strip()
+            else {}
+        ),
     ) as client:
         for question in questions:
             results.append(

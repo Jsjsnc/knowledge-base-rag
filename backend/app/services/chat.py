@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from time import perf_counter
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import case, func, select
@@ -94,6 +95,8 @@ async def answer_question(
     rerank_provider: RerankProvider | None,
     llm_provider: LLMProvider,
     settings: Settings,
+    user_id: UUID | None = None,
+    document_ids: frozenset[UUID] | None = None,
 ) -> AnswerResult:
     prepared = await _prepare_generation(
         session,
@@ -105,6 +108,8 @@ async def answer_question(
         rerank_provider=rerank_provider,
         llm_provider=llm_provider,
         settings=settings,
+        user_id=user_id,
+        document_ids=document_ids,
     )
     if isinstance(prepared, AnswerResult):
         return prepared
@@ -144,6 +149,8 @@ async def stream_answer_question(
     rerank_provider: RerankProvider | None,
     llm_provider: LLMProvider,
     settings: Settings,
+    user_id: UUID | None = None,
+    document_ids: frozenset[UUID] | None = None,
 ) -> AsyncIterator[AnswerStreamEvent]:
     """Run the RAG pipeline and expose generation as domain-level stream events."""
 
@@ -158,6 +165,8 @@ async def stream_answer_question(
         rerank_provider=rerank_provider,
         llm_provider=llm_provider,
         settings=settings,
+        user_id=user_id,
+        document_ids=document_ids,
     )
     if isinstance(prepared, AnswerResult):
         yield AnswerStreamEvent("delta", {"text": prepared.assistant_message.content})
@@ -229,6 +238,8 @@ async def _prepare_generation(
     rerank_provider: RerankProvider | None,
     llm_provider: LLMProvider,
     settings: Settings,
+    user_id: UUID | None,
+    document_ids: frozenset[UUID] | None,
 ) -> AnswerResult | _PreparedGeneration:
     mode = RetrievalMode(settings.retrieval_mode)
     if mode.uses_vector:
@@ -244,6 +255,7 @@ async def _prepare_generation(
         knowledge_base_id=knowledge_base.id,
         conversation_id=conversation_id,
         first_question=question,
+        user_id=user_id,
     )
     history = await _load_history(
         session,
@@ -289,6 +301,7 @@ async def _prepare_generation(
         candidate_k=settings.retrieval_candidate_k,
         rrf_k=settings.retrieval_rrf_k,
         rerank_provider=rerank_provider,
+        document_ids=document_ids,
     )
     relevant_results = [
         result
@@ -425,8 +438,18 @@ async def _persist_generated_answer(
 async def get_conversation(
     session: AsyncSession,
     conversation_id: UUID,
+    *,
+    user_id: UUID | None = None,
 ) -> Conversation | None:
-    return await session.get(Conversation, conversation_id)
+    return cast(
+        Conversation | None,
+        await session.scalar(
+            select(Conversation).where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id,
+            )
+        ),
+    )
 
 
 async def list_conversation_messages(
@@ -478,10 +501,12 @@ async def _get_or_create_conversation(
     knowledge_base_id: UUID,
     conversation_id: UUID | None,
     first_question: str,
+    user_id: UUID | None,
 ) -> Conversation:
     if conversation_id is None:
         conversation = Conversation(
             knowledge_base_id=knowledge_base_id,
+            user_id=user_id,
             title=first_question.strip()[:200],
         )
         session.add(conversation)
@@ -493,6 +518,8 @@ async def _get_or_create_conversation(
         select(Conversation).where(Conversation.id == conversation_id).with_for_update()
     )
     if existing_conversation is None:
+        raise ConversationNotFoundError("Conversation not found")
+    if existing_conversation.user_id != user_id:
         raise ConversationNotFoundError("Conversation not found")
     if existing_conversation.knowledge_base_id != knowledge_base_id:
         raise ConversationScopeError("Conversation does not belong to the requested knowledge base")

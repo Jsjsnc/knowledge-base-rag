@@ -5,6 +5,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db.base import Base
+from app.models.access import User
 from app.schemas.knowledge_base import KnowledgeBaseCreate, KnowledgeBaseUpdate
 from app.services.knowledge_base import (
     create_knowledge_base,
@@ -30,14 +31,19 @@ async def session() -> AsyncIterator[AsyncSession]:
 
 @pytest.mark.asyncio
 async def test_knowledge_base_crud(session: AsyncSession) -> None:
+    user = User(username="owner", password_hash="test-only")
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
     created = await create_knowledge_base(
         session,
         KnowledgeBaseCreate(name="Finance Policies", description="Public finance policies"),
+        owner_user_id=user.id,
     )
     assert created.id is not None
     assert created.name == "Finance Policies"
 
-    listed = await list_knowledge_bases(session, offset=0, limit=20)
+    listed = await list_knowledge_bases(session, user_id=user.id, offset=0, limit=20)
     assert [item.id for item in listed] == [created.id]
 
     loaded = await get_knowledge_base(session, created.id)

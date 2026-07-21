@@ -4,7 +4,8 @@
 
 ## knowledge_bases
 
-知识库是文档、索引和问答会话的逻辑边界。当前阶段先实现单用户模式，权限模型将在后续阶段加入。
+知识库是文档、索引和问答会话的逻辑边界。用户必须通过`knowledge_base_members`加入知识库，
+创建者在同一事务中成为首个OWNER。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
@@ -23,6 +24,29 @@
 - 回退知识库表时不删除pgvector扩展，避免影响未来可能共享该扩展的表。
 - Embedding模型维度发生变化时必须重建对应知识库索引，不能混用不同维度的向量。
 
+## users与knowledge_base_members
+
+`users`保存本地账号，密码只保存Argon2哈希；`knowledge_base_members`使用复合主键表达用户在某个
+知识库内的唯一角色。
+
+| 表/字段 | 类型 | 说明 |
+|---|---|---|
+| `users.id` | UUID | 用户主键 |
+| `users.username` | VARCHAR(50) | 规范化小写后的唯一用户名 |
+| `users.password_hash` | VARCHAR(255) | Argon2密码哈希，不保存明文 |
+| `users.is_active` | BOOLEAN | 停用账号不能登录或通过Token访问 |
+| `knowledge_base_members.knowledge_base_id` | UUID | 知识库外键，删除知识库时级联删除 |
+| `knowledge_base_members.user_id` | UUID | 用户外键，删除用户时级联删除 |
+| `knowledge_base_members.role` | VARCHAR(20) | `OWNER/EDITOR/VIEWER` |
+
+系统禁止删除或降级知识库的最后一个OWNER，避免产生无法管理的知识库。
+
+## document_permissions
+
+`documents.visibility`为`KNOWLEDGE_BASE`时全部知识库成员可读；为`RESTRICTED`时OWNER和EDITOR
+仍可管理，VIEWER必须存在显式授权。`document_permissions`以`document_id + user_id`作为复合主键，
+授权只允许指向同一知识库中的活跃成员。权限变化会递增知识库Redis缓存版本。
+
 ## documents
 
 表示一个逻辑文档。原文件发生更新时新增`document_versions`记录，不覆盖历史版本。
@@ -33,6 +57,7 @@
 | `knowledge_base_id` | UUID | 外键、索引 | 所属知识库 |
 | `display_name` | VARCHAR(255) | 非空 | 安全处理后的展示文件名 |
 | `status` | VARCHAR(20) | 非空、索引 | `UPLOADED/PROCESSING/READY/FAILED` |
+| `visibility` | VARCHAR(30) | 非空、索引 | `KNOWLEDGE_BASE/RESTRICTED` |
 | `created_at` | TIMESTAMPTZ | 非空 | 创建时间 |
 | `updated_at` | TIMESTAMPTZ | 非空 | 状态更新时间 |
 
@@ -85,11 +110,13 @@
 
 ```text
 knowledge_bases
+├── knowledge_base_members ── users
 ├── documents
 │   └── document_versions
 │       ├── ingestion_jobs
 │       └── document_chunks
-└── conversations
+│   └── document_permissions ── users
+└── conversations ── users
     └── messages
         ├── message_citations
         └── model_call_logs
@@ -131,6 +158,7 @@ knowledge_bases
 |---|---|---|
 | `conversations.id` | UUID | 会话主键 |
 | `conversations.knowledge_base_id` | UUID | 所属知识库，删除知识库时级联删除 |
+| `conversations.user_id` | UUID | 会话所有者；用户删除后置空，旧会话不自动转交 |
 | `conversations.title` | VARCHAR(200) | 默认取首个问题的前200字符 |
 | `messages.conversation_id` | UUID | 所属会话 |
 | `messages.role` | VARCHAR(20) | `USER`或`ASSISTANT` |
@@ -148,6 +176,7 @@ knowledge_bases
 避免并发问题获得相同轮次；查询时按轮次及角色排序，不依赖数据库时间戳精度。
 `raw_model_content`不会替代对外答案：`content`始终保存最终生效内容；当两者不同时，API同时返回
 原始答案和`citation_alignment_applied`，使评测与人工复核可以区分模型原生输出和系统后处理结果。
+新会话必须记录当前用户ID；继续会话和查询历史都同时校验知识库与用户，其他成员只能得到404。
 
 ## message_citations
 

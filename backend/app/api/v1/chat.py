@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import CurrentUser, require_knowledge_base_access
 from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.ingestion.exceptions import EmbeddingProviderError
@@ -34,7 +35,6 @@ from app.schemas.chat import (
     ModelCallRead,
 )
 from app.services import chat as chat_service
-from app.services import knowledge_base as knowledge_base_service
 
 router = APIRouter()
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
@@ -49,13 +49,14 @@ async def chat_with_knowledge_base(
     knowledge_base_id: UUID,
     request: ChatRequest,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> ChatResponse:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
+    access = await require_knowledge_base_access(
         session,
-        knowledge_base_id,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
     )
-    if knowledge_base is None:
-        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    knowledge_base = access.knowledge_base
 
     settings = get_settings()
     mode = RetrievalMode(settings.retrieval_mode)
@@ -73,6 +74,8 @@ async def chat_with_knowledge_base(
             rerank_provider=rerank_provider,
             llm_provider=llm_provider,
             settings=settings,
+            user_id=current_user.id,
+            document_ids=access.allowed_document_ids,
         )
     except ConversationNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -105,13 +108,14 @@ async def stream_chat_with_knowledge_base(
     knowledge_base_id: UUID,
     request: ChatRequest,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> StreamingResponse:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
+    access = await require_knowledge_base_access(
         session,
-        knowledge_base_id,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
     )
-    if knowledge_base is None:
-        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    knowledge_base = access.knowledge_base
 
     settings = get_settings()
     mode = RetrievalMode(settings.retrieval_mode)
@@ -137,6 +141,8 @@ async def stream_chat_with_knowledge_base(
                 rerank_provider=rerank_provider,
                 llm_provider=llm_provider,
                 settings=settings,
+                user_id=current_user.id,
+                document_ids=access.allowed_document_ids,
             ):
                 yield _serialize_domain_event(stream_event)
         except (
@@ -193,10 +199,20 @@ async def stream_chat_with_knowledge_base(
 async def get_conversation_messages(
     conversation_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> ConversationMessagesResponse:
-    conversation = await chat_service.get_conversation(session, conversation_id)
+    conversation = await chat_service.get_conversation(
+        session,
+        conversation_id,
+        user_id=current_user.id,
+    )
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    await require_knowledge_base_access(
+        session,
+        knowledge_base_id=conversation.knowledge_base_id,
+        user=current_user,
+    )
     results = await chat_service.list_conversation_messages(
         session,
         conversation_id=conversation_id,

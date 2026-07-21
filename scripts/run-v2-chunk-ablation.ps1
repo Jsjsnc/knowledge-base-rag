@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$ConfirmPaidRun,
+    [string]$ApiToken,
     [int[]]$ChunkSizes = @(300, 500, 800),
     [double]$OverlapRatio = 0.15,
     [int]$Port = 8000
@@ -10,6 +11,12 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $ConfirmPaidRun) {
     throw 'This experiment uses real Embedding APIs. Pass -ConfirmPaidRun explicitly.'
+}
+if ([string]::IsNullOrWhiteSpace($ApiToken)) {
+    $ApiToken = $env:EVALUATION_API_TOKEN
+}
+if ([string]::IsNullOrWhiteSpace($ApiToken)) {
+    throw 'A JWT access token is required. Pass -ApiToken or set EVALUATION_API_TOKEN.'
 }
 if ($OverlapRatio -lt 0 -or $OverlapRatio -ge 0.5) {
     throw 'OverlapRatio must be at least 0 and below 0.5.'
@@ -32,6 +39,8 @@ New-Item -ItemType Directory -Force -Path $resultRoot, $logRoot | Out-Null
 
 $originalChunkSize = $env:CHUNK_SIZE
 $originalChunkOverlap = $env:CHUNK_OVERLAP
+$originalEvaluationApiToken = $env:EVALUATION_API_TOKEN
+$env:EVALUATION_API_TOKEN = $ApiToken
 $knowledgeBases = [ordered]@{}
 
 Push-Location $backendRoot
@@ -146,6 +155,7 @@ try {
 finally {
     $env:CHUNK_SIZE = $originalChunkSize
     $env:CHUNK_OVERLAP = $originalChunkOverlap
+    $env:EVALUATION_API_TOKEN = $originalEvaluationApiToken
     Pop-Location
 }
 

@@ -2,10 +2,10 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M4异步摄取与检索缓存已完成。PDF、DOCX、XLSX、Markdown、HTML和公开静态网页
-> 会先形成可审计摄取任务，再由Celery Worker执行解析、Embedding和索引；任务支持进度、有限重试、
-> 手动恢复与原始文件保留。Search API已接入带知识库版本号的Redis缓存。5题PILOT只用于验证链路
-> 和暴露问题，不作为正式评测或简历指标。
+> 当前状态：M5认证与权限管理已完成。系统使用Argon2密码哈希和HS256 JWT；知识库支持
+> OWNER、EDITOR、VIEWER三级角色，受限文档支持显式用户授权。权限条件已下沉到向量和关键词
+> 检索SQL，会话按用户隔离，Redis检索缓存按用户分区并在权限变化后失效。5题PILOT只用于验证
+> 链路和暴露问题，不作为正式评测或简历指标。
 
 ## 项目目标
 
@@ -29,6 +29,9 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 
 - `GET /api/v1/health`：应用健康检查
 - `GET /api/v1/health/ready`：PostgreSQL和Redis就绪检查
+- `POST /api/v1/auth/register`：注册本地账号
+- `POST /api/v1/auth/login`：使用表单账号密码换取JWT
+- `GET /api/v1/auth/me`：查询当前账号
 - `POST /api/v1/knowledge-bases`：创建知识库
 - `GET /api/v1/knowledge-bases`：查询知识库列表
 - `GET /api/v1/knowledge-bases/{id}`：查询知识库详情
@@ -45,6 +48,11 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - `POST /api/v1/knowledge-bases/{id}/chat`：生成带来源引用的RAG回答
 - `POST /api/v1/knowledge-bases/{id}/chat/stream`：以SSE事件流生成回答、引用和完成信息
 - `GET /api/v1/conversations/{id}/messages`：查询会话消息、引用和模型调用记录
+- `GET /api/v1/knowledge-bases/{id}/members`：查询知识库成员
+- `PUT /api/v1/knowledge-bases/{id}/members`：添加成员或修改角色
+- `DELETE /api/v1/knowledge-bases/{id}/members/{user_id}`：移除成员
+- `GET /api/v1/documents/{id}/access`：查询文档可见性和显式授权
+- `PUT /api/v1/documents/{id}/access`：替换文档可见性和显式授权
 - `GET /docs`：Swagger UI
 - `GET /redoc`：ReDoc
 
@@ -104,6 +112,21 @@ python -m uvicorn app.main:app --reload
 - 健康检查：<http://127.0.0.1:8000/api/v1/health>
 - Swagger UI：<http://127.0.0.1:8000/docs>
 - ReDoc：<http://127.0.0.1:8000/redoc>
+
+除健康检查和注册/登录外，业务接口都要求`Authorization: Bearer <JWT>`。可直接在Swagger中先调用
+`/auth/register`，再点击右上角Authorize输入账号密码；也可以在PowerShell中获取Token：
+
+```powershell
+$login = Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/api/v1/auth/login `
+  -ContentType "application/x-www-form-urlencoded" `
+  -Body @{ username = "demo"; password = "replace-with-your-password" }
+$env:EVALUATION_API_TOKEN = $login.access_token
+```
+
+共享或生产部署必须将`.env`中的`JWT_SECRET`替换为足够长的随机值。修改Secret会使已签发Token失效，
+这是预期行为。角色与文档可见性规则见[认证与权限设计](docs/access-control.md)。
 
 默认`INGESTION_ASYNC_ENABLED=true`。上传接口返回HTTP 201时，`ingestion_job.status`通常为
 `PENDING`，前端应轮询`GET /api/v1/ingestion-jobs/{id}`，直到`COMPLETED`或`FAILED`。
@@ -338,8 +361,12 @@ V2正式实验最终结果：
 ```powershell
 .\scripts\run-answer-pilot.ps1 `
   -KnowledgeBaseId <V2知识库UUID> `
+  -ApiToken $env:EVALUATION_API_TOKEN `
   -ConfirmPaidRun
 ```
+
+`prepare`、`run`和`run-answers`均支持`--api-token`，也会读取`EVALUATION_API_TOKEN`。Token只用于
+HTTP请求头，不会写入评测配置、原始结果或报告。
 
 5题子集报告固定标记为`PILOT`；只有完整50题、题集全部通过人工审批时才能生成`OFFICIAL`报告。
 

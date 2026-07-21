@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 from dataclasses import dataclass
@@ -41,14 +42,19 @@ async def prepare_knowledge_base(
     name: str,
     document_paths: list[Path],
     timeout_seconds: float,
+    api_token: str | None = None,
+    poll_interval_seconds: float = 1.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> UUID:
     if not document_paths:
         raise EvaluationApiError("No evaluation documents were provided")
+    if poll_interval_seconds < 0:
+        raise ValueError("Ingestion polling interval cannot be negative")
     async with httpx.AsyncClient(
         base_url=base_url.rstrip("/"),
         timeout=timeout_seconds,
         transport=transport,
+        headers=_authorization_headers(api_token),
     ) as client:
         response = await client.post(
             "/api/v1/knowledge-bases",
@@ -80,13 +86,22 @@ async def prepare_knowledge_base(
                     f"Document upload failed for {path.name} with HTTP {upload.status_code}"
                 )
             try:
-                ingestion_status = upload.json()["ingestion_job"]["status"]
+                ingestion_job = upload.json()["ingestion_job"]
+                ingestion_status = str(ingestion_job["status"])
+                ingestion_job_id = UUID(str(ingestion_job["id"]))
             except (KeyError, TypeError, ValueError) as error:
                 raise EvaluationApiError(
                     f"Document upload returned an invalid response for {path.name}"
                 ) from error
             if ingestion_status != "COMPLETED":
-                raise EvaluationApiError(f"Document ingestion did not complete for {path.name}")
+                await _wait_for_ingestion(
+                    client,
+                    job_id=ingestion_job_id,
+                    document_name=path.name,
+                    initial_status=ingestion_status,
+                    timeout_seconds=timeout_seconds,
+                    poll_interval_seconds=poll_interval_seconds,
+                )
     return knowledge_base_id
 
 
@@ -102,6 +117,7 @@ async def run_retrieval_evaluation(
     output_root: Path,
     allow_unreviewed: bool,
     timeout_seconds: float,
+    api_token: str | None = None,
     experiment_context: dict[str, object] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     now: datetime | None = None,
@@ -146,6 +162,7 @@ async def run_retrieval_evaluation(
         base_url=base_url.rstrip("/"),
         timeout=timeout_seconds,
         transport=transport,
+        headers=_authorization_headers(api_token),
     ) as client:
         for mode in unique_modes:
             for question in questions:
@@ -307,6 +324,63 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+async def _wait_for_ingestion(
+    client: httpx.AsyncClient,
+    *,
+    job_id: UUID,
+    document_name: str,
+    initial_status: str,
+    timeout_seconds: float,
+    poll_interval_seconds: float,
+) -> None:
+    if initial_status == "FAILED":
+        raise EvaluationApiError(f"Document ingestion failed for {document_name}")
+    if initial_status not in {"PENDING", "RUNNING"}:
+        raise EvaluationApiError(
+            f"Document ingestion returned unknown status {initial_status!r} "
+            f"for {document_name}"
+        )
+
+    deadline = perf_counter() + timeout_seconds
+    while perf_counter() < deadline:
+        response = await client.get(f"/api/v1/ingestion-jobs/{job_id}")
+        if response.status_code != 200:
+            raise EvaluationApiError(
+                f"Ingestion status check failed for {document_name} "
+                f"with HTTP {response.status_code}"
+            )
+        try:
+            payload = response.json()
+            ingestion_status = str(payload["status"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise EvaluationApiError(
+                f"Ingestion status check returned an invalid response for {document_name}"
+            ) from error
+
+        if ingestion_status == "COMPLETED":
+            return
+        if ingestion_status == "FAILED":
+            error_code = payload.get("error_code") or "UNKNOWN"
+            raise EvaluationApiError(
+                f"Document ingestion failed for {document_name} ({error_code})"
+            )
+        if ingestion_status not in {"PENDING", "RUNNING"}:
+            raise EvaluationApiError(
+                f"Document ingestion returned unknown status {ingestion_status!r} "
+                f"for {document_name}"
+            )
+        remaining = deadline - perf_counter()
+        if remaining > 0:
+            await asyncio.sleep(min(poll_interval_seconds, remaining))
+
+    raise EvaluationApiError(f"Document ingestion timed out for {document_name}")
+
+
+def _authorization_headers(api_token: str | None) -> dict[str, str]:
+    token = (api_token or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def render_report(

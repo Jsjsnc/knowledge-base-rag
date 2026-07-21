@@ -212,6 +212,7 @@ async def test_answer_evaluation_writes_scores_costs_and_raw_results(
     unanswerable = make_unanswerable_question().model_copy(update={"id": "unanswerable-001"})
 
     async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer answer-token"
         payload = json.loads(request.content)
         return httpx.Response(
             200,
@@ -240,6 +241,7 @@ async def test_answer_evaluation_writes_scores_costs_and_raw_results(
         judge_input_cost_per_million_tokens=Decimal("2"),
         judge_output_cost_per_million_tokens=Decimal("6"),
         cost_currency="CNY",
+        api_token="answer-token",
         transport=httpx.MockTransport(handler),
         now=datetime(2026, 7, 21, tzinfo=UTC),
     )
@@ -271,6 +273,9 @@ async def test_answer_evaluation_writes_scores_costs_and_raw_results(
     report = artifacts.report_path.read_text(encoding="utf-8")
     assert "OFFICIAL" in report
     assert "does not mean the calls were free" in report
+    assert "answer-token" not in artifacts.config_path.read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.asyncio

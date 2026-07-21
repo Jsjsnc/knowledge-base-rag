@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -60,6 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--documents-dir", type=Path, default=DEFAULT_DOCUMENTS)
     prepare.add_argument("--name")
     prepare.add_argument("--timeout", type=float, default=300.0)
+    prepare.add_argument("--api-token", default=os.getenv("EVALUATION_API_TOKEN"))
 
     run = subparsers.add_parser("run", help="run retrieval modes and write artifacts")
     run.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -77,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output-dir", type=Path, default=DEFAULT_RESULTS)
     run.add_argument("--timeout", type=float, default=180.0)
     run.add_argument("--allow-unreviewed", action="store_true")
+    run.add_argument("--api-token", default=os.getenv("EVALUATION_API_TOKEN"))
 
     run_answers = subparsers.add_parser(
         "run-answers",
@@ -101,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_answers.add_argument("--timeout", type=float, default=180.0)
     run_answers.add_argument("--allow-unreviewed", action="store_true")
     run_answers.add_argument("--confirm-paid-run", action="store_true")
+    run_answers.add_argument("--api-token", default=os.getenv("EVALUATION_API_TOKEN"))
     return parser
 
 
@@ -143,6 +147,7 @@ def main() -> None:
                     name=name,
                     document_paths=document_paths,
                     timeout_seconds=args.timeout,
+                    api_token=args.api_token,
                 )
             )
             print(f"knowledge_base_id={knowledge_base_id}")
@@ -165,6 +170,7 @@ def main() -> None:
                     output_root=args.output_dir,
                     allow_unreviewed=args.allow_unreviewed,
                     timeout_seconds=args.timeout,
+                    api_token=args.api_token,
                     experiment_context=_experiment_context(),
                 )
             )
@@ -200,6 +206,7 @@ def main() -> None:
                     allow_unreviewed=args.allow_unreviewed,
                     confirmed_paid_run=args.confirm_paid_run,
                     timeout_seconds=args.timeout,
+                    api_token=args.api_token,
                     judge=judge,
                     judge_input_cost_per_million_tokens=(
                         settings.llm_input_cost_per_million_tokens

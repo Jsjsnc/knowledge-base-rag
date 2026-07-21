@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
+from app.api.v1 import access as access_api
 from app.api.v1 import chat as chat_api
 from app.api.v1 import documents as documents_api
 from app.api.v1 import retrieval as retrieval_api
@@ -79,6 +80,27 @@ class CountingEmbeddingProvider(LocalHashEmbeddingProvider):
         return await super().embed_query(text)
 
 
+def _authenticate(
+    client: TestClient,
+    username: str | None = None,
+) -> tuple[str, dict[str, object]]:
+    username = username or f"test_{uuid4().hex}"
+    password = "Integration-Test-2026!"
+    register = client.post(
+        "/api/v1/auth/register",
+        json={"username": username, "password": password},
+    )
+    assert register.status_code == 201
+    login = client.post(
+        "/api/v1/auth/login",
+        data={"username": username, "password": password},
+    )
+    assert login.status_code == 200
+    token = str(login.json()["access_token"])
+    client.headers["Authorization"] = f"Bearer {token}"
+    return token, register.json()
+
+
 @pytest.fixture(autouse=True)
 def use_offline_model_providers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Guarantee that integration tests never consume a real model API quota."""
@@ -135,6 +157,7 @@ def test_knowledge_base_api_crud() -> None:
     unique_name = f"Integration Test {uuid4()}"
 
     with TestClient(app) as client:
+        _authenticate(client)
         try:
             create_response = client.post(
                 "/api/v1/knowledge-bases",
@@ -175,6 +198,7 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
     storage_directory: Path | None = None
 
     with TestClient(app) as client:
+        _authenticate(client)
         try:
             create_response = client.post(
                 "/api/v1/knowledge-bases",
@@ -321,6 +345,7 @@ def test_xlsx_upload_and_webpage_ingestion_are_auditable() -> None:
     workbook.close()
 
     with TestClient(app) as client:
+        _authenticate(client)
         try:
             create_response = client.post(
                 "/api/v1/knowledge-bases",
@@ -396,6 +421,7 @@ def test_async_upload_returns_queued_job_without_processing(
     )
 
     with TestClient(app) as client:
+        _authenticate(client)
         try:
             create_response = client.post(
                 "/api/v1/knowledge-bases",
@@ -443,6 +469,7 @@ def test_queue_failure_preserves_job_for_manual_retry(
     monkeypatch.setattr(documents_api, "enqueue_ingestion_job", fail_enqueue)
 
     with TestClient(app) as client:
+        _authenticate(client)
         try:
             create_response = client.post(
                 "/api/v1/knowledge-bases",
@@ -501,6 +528,7 @@ def test_search_cache_hit_and_index_version_invalidation(
     monkeypatch.setattr(retrieval_api, "create_embedding_provider", lambda settings: provider)
 
     with TestClient(app) as client:
+        _authenticate(client)
         try:
             create_response = client.post(
                 "/api/v1/knowledge-bases",
@@ -572,6 +600,7 @@ def test_real_celery_worker_completes_queued_ingestion(
         perform_ping_check=False,
     ):
         with TestClient(app) as client:
+            _authenticate(client)
             try:
                 create_response = client.post(
                     "/api/v1/knowledge-bases",
@@ -614,3 +643,224 @@ def test_real_celery_worker_completes_queued_ingestion(
                     client.delete(f"/api/v1/knowledge-bases/{knowledge_base_id}")
                 if storage_directory is not None and storage_directory.is_dir():
                     shutil.rmtree(storage_directory)
+
+
+def test_authentication_rejects_duplicate_user_wrong_password_and_missing_token() -> None:
+    suffix = uuid4().hex[:12]
+    username = f"auth_{suffix}"
+    password = "Integration-Test-2026!"
+
+    with TestClient(app) as client:
+        register = client.post(
+            "/api/v1/auth/register",
+            json={"username": username, "password": password},
+        )
+        assert register.status_code == 201
+        duplicate = client.post(
+            "/api/v1/auth/register",
+            json={"username": username.upper(), "password": password},
+        )
+        assert duplicate.status_code == 409
+        wrong_password = client.post(
+            "/api/v1/auth/login",
+            data={"username": username, "password": "incorrect-password"},
+        )
+        assert wrong_password.status_code == 401
+        assert client.get("/api/v1/knowledge-bases").status_code == 401
+
+
+def test_jwt_roles_and_restricted_document_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    knowledge_base_id: str | None = None
+    storage_directory: Path | None = None
+    suffix = uuid4().hex[:12]
+    cache_settings = get_settings().model_copy(
+        update={
+            "retrieval_mode": "hybrid",
+            "retrieval_cache_enabled": True,
+            "ingestion_async_enabled": False,
+        }
+    )
+    monkeypatch.setattr(retrieval_api, "get_settings", lambda: cache_settings)
+    monkeypatch.setattr(access_api, "get_settings", lambda: cache_settings)
+
+    with TestClient(app) as client:
+        owner_token, owner = _authenticate(client, f"owner_{suffix}")
+        editor_token, editor = _authenticate(client, f"editor_{suffix}")
+        viewer_token, viewer = _authenticate(client, f"viewer_{suffix}")
+        outsider_token, _ = _authenticate(client, f"outsider_{suffix}")
+
+        try:
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            create_response = client.post(
+                "/api/v1/knowledge-bases",
+                json={"name": f"Permission API {uuid4()}", "description": "test"},
+            )
+            assert create_response.status_code == 201
+            knowledge_base_id = create_response.json()["id"]
+            storage_directory = get_settings().storage_root.resolve() / knowledge_base_id
+
+            editor_member = client.put(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/members",
+                json={"username": editor["username"], "role": "EDITOR"},
+            )
+            viewer_member = client.put(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/members",
+                json={"username": viewer["username"], "role": "VIEWER"},
+            )
+            assert editor_member.status_code == 200
+            assert viewer_member.status_code == 200
+
+            upload = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/documents",
+                files={
+                    "file": (
+                        "restricted-policy.md",
+                        b"# Restricted Policy\n\nReceipts are required for reimbursement.",
+                        "text/markdown",
+                    )
+                },
+            )
+            assert upload.status_code == 201
+            document_id = upload.json()["document"]["id"]
+
+            client.headers["Authorization"] = f"Bearer {viewer_token}"
+            public_search = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={"query": "receipt reimbursement", "mode": "hybrid"},
+            )
+            assert public_search.status_code == 200
+            assert public_search.json()["results"]
+            assert public_search.json()["cache_hit"] is False
+            cached_public_search = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={"query": "receipt reimbursement", "mode": "hybrid"},
+            )
+            assert cached_public_search.json()["cache_hit"] is True
+            forbidden_upload = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/documents",
+                files={"file": ("viewer.md", b"not allowed", "text/markdown")},
+            )
+            assert forbidden_upload.status_code == 403
+
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            restrict = client.put(
+                f"/api/v1/documents/{document_id}/access",
+                json={"visibility": "RESTRICTED", "allowed_usernames": []},
+            )
+            assert restrict.status_code == 200
+
+            client.headers["Authorization"] = f"Bearer {viewer_token}"
+            assert client.get(f"/api/v1/documents/{document_id}").status_code == 404
+            hidden_search = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={"query": "receipt reimbursement", "mode": "hybrid"},
+            )
+            assert hidden_search.status_code == 200
+            assert hidden_search.json()["results"] == []
+            assert hidden_search.json()["cache_hit"] is False
+
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            grant = client.put(
+                f"/api/v1/documents/{document_id}/access",
+                json={
+                    "visibility": "RESTRICTED",
+                    "allowed_usernames": [viewer["username"]],
+                },
+            )
+            assert grant.status_code == 200
+            assert grant.json()["allowed_users"][0]["user_id"] == viewer["id"]
+
+            client.headers["Authorization"] = f"Bearer {viewer_token}"
+            assert client.get(f"/api/v1/documents/{document_id}").status_code == 200
+            granted_search = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/search",
+                json={"query": "receipt reimbursement", "mode": "hybrid"},
+            )
+            assert granted_search.status_code == 200
+            assert granted_search.json()["results"]
+            assert granted_search.json()["cache_hit"] is False
+
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            chat_response = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/chat",
+                json={"question": "What is required for reimbursement?"},
+            )
+            assert chat_response.status_code == 200
+            conversation_id = chat_response.json()["conversation_id"]
+
+            client.headers["Authorization"] = f"Bearer {viewer_token}"
+            assert (
+                client.get(
+                    f"/api/v1/conversations/{conversation_id}/messages"
+                ).status_code
+                == 404
+            )
+
+            viewer_chat = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/chat",
+                json={"question": "What is required for reimbursement?"},
+            )
+            assert viewer_chat.status_code == 200
+            viewer_conversation_id = viewer_chat.json()["conversation_id"]
+
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            remove_viewer = client.delete(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/members/{viewer['id']}"
+            )
+            assert remove_viewer.status_code == 204
+
+            client.headers["Authorization"] = f"Bearer {viewer_token}"
+            assert (
+                client.get(
+                    f"/api/v1/conversations/{viewer_conversation_id}/messages"
+                ).status_code
+                == 404
+            )
+
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            readd_viewer = client.put(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/members",
+                json={"username": viewer["username"], "role": "VIEWER"},
+            )
+            assert readd_viewer.status_code == 200
+
+            client.headers["Authorization"] = f"Bearer {viewer_token}"
+            assert client.get(f"/api/v1/documents/{document_id}").status_code == 404
+
+            client.headers["Authorization"] = f"Bearer {editor_token}"
+            editor_upload = client.post(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/documents",
+                files={
+                    "file": (
+                        "editor-policy.md",
+                        b"# Editor Policy\n\nEditors can upload documents.",
+                        "text/markdown",
+                    )
+                },
+            )
+            assert editor_upload.status_code == 201
+
+            client.headers["Authorization"] = f"Bearer {outsider_token}"
+            assert (
+                client.get(f"/api/v1/knowledge-bases/{knowledge_base_id}").status_code
+                == 404
+            )
+
+            client.headers["Authorization"] = f"Bearer {owner_token}"
+            remove_last_owner = client.delete(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/members/{owner['id']}"
+            )
+            assert remove_last_owner.status_code == 409
+            demote_last_owner = client.put(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/members",
+                json={"username": owner["username"], "role": "VIEWER"},
+            )
+            assert demote_last_owner.status_code == 409
+        finally:
+            if knowledge_base_id is not None:
+                client.headers["Authorization"] = f"Bearer {owner_token}"
+                client.delete(f"/api/v1/knowledge-bases/{knowledge_base_id}")
+            if storage_directory is not None and storage_directory.is_dir():
+                shutil.rmtree(storage_directory)

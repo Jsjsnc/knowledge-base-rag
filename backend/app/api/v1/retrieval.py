@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import CurrentUser, require_knowledge_base_access
 from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.ingestion.exceptions import EmbeddingProviderError
@@ -16,7 +17,6 @@ from app.schemas.retrieval import (
     VectorSearchRequest,
     VectorSearchResponse,
 )
-from app.services import knowledge_base as knowledge_base_service
 from app.services.retrieval import retrieve
 from app.services.retrieval_cache import RetrievalCache, RetrievalCacheKey
 
@@ -34,13 +34,14 @@ async def search_knowledge_base(
     request: VectorSearchRequest,
     http_request: Request,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> VectorSearchResponse:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
+    access = await require_knowledge_base_access(
         session,
-        knowledge_base_id,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
     )
-    if knowledge_base is None:
-        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    knowledge_base = access.knowledge_base
 
     settings = get_settings()
     mode = request.mode or RetrievalMode(settings.retrieval_mode)
@@ -78,6 +79,7 @@ async def search_knowledge_base(
             embedding_model=embedding_model,
             rerank_provider=(rerank_provider.provider_name if rerank_provider else None),
             rerank_model=(rerank_provider.model_name if rerank_provider else None),
+            permission_scope=access.cache_scope,
         )
         cached = await cache.get(cache_key)
         if cached is not None:
@@ -96,6 +98,7 @@ async def search_knowledge_base(
             query_embedding=query_embedding,
             embedding_model=embedding_model,
             rerank_provider=rerank_provider,
+            document_ids=access.allowed_document_ids,
         )
     except (EmbeddingProviderError, RerankProviderError) as error:
         raise HTTPException(

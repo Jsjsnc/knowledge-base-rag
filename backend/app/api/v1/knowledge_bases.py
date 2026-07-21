@@ -5,33 +5,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import CurrentUser, require_knowledge_base_access
+from app.core.config import get_settings
 from app.db.session import get_db_session
+from app.models.access import KnowledgeBaseRole
 from app.models.knowledge_base import KnowledgeBase
 from app.schemas.knowledge_base import (
     KnowledgeBaseCreate,
     KnowledgeBaseRead,
     KnowledgeBaseUpdate,
 )
+from app.services import access_control
 from app.services import knowledge_base as knowledge_base_service
 
 router = APIRouter(prefix="/knowledge-bases")
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
-
-
-async def require_knowledge_base(
-    session: AsyncSession,
-    knowledge_base_id: UUID,
-) -> KnowledgeBase:
-    knowledge_base = await knowledge_base_service.get_knowledge_base(
-        session,
-        knowledge_base_id,
-    )
-    if knowledge_base is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Knowledge base not found",
-        )
-    return knowledge_base
 
 
 @router.post(
@@ -43,9 +31,14 @@ async def require_knowledge_base(
 async def create_knowledge_base(
     data: KnowledgeBaseCreate,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> KnowledgeBase:
     try:
-        return await knowledge_base_service.create_knowledge_base(session, data)
+        return await knowledge_base_service.create_knowledge_base(
+            session,
+            data,
+            owner_user_id=current_user.id,
+        )
     except IntegrityError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -56,11 +49,13 @@ async def create_knowledge_base(
 @router.get("", response_model=list[KnowledgeBaseRead], summary="查询知识库列表")
 async def list_knowledge_bases(
     session: DatabaseSession,
+    current_user: CurrentUser,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[KnowledgeBase]:
     return await knowledge_base_service.list_knowledge_bases(
         session,
+        user_id=current_user.id,
         offset=offset,
         limit=limit,
     )
@@ -74,8 +69,14 @@ async def list_knowledge_bases(
 async def get_knowledge_base(
     knowledge_base_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> KnowledgeBase:
-    return await require_knowledge_base(session, knowledge_base_id)
+    access = await require_knowledge_base_access(
+        session,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
+    )
+    return access.knowledge_base
 
 
 @router.patch(
@@ -87,12 +88,18 @@ async def update_knowledge_base(
     knowledge_base_id: UUID,
     data: KnowledgeBaseUpdate,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> KnowledgeBase:
-    knowledge_base = await require_knowledge_base(session, knowledge_base_id)
+    access = await require_knowledge_base_access(
+        session,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
+        roles={KnowledgeBaseRole.OWNER, KnowledgeBaseRole.EDITOR},
+    )
     try:
         return await knowledge_base_service.update_knowledge_base(
             session,
-            knowledge_base,
+            access.knowledge_base,
             data,
         )
     except IntegrityError as error:
@@ -110,7 +117,38 @@ async def update_knowledge_base(
 async def delete_knowledge_base(
     knowledge_base_id: UUID,
     session: DatabaseSession,
+    current_user: CurrentUser,
 ) -> Response:
-    knowledge_base = await require_knowledge_base(session, knowledge_base_id)
-    await knowledge_base_service.delete_knowledge_base(session, knowledge_base)
+    access = await require_knowledge_base_access(
+        session,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
+        roles={KnowledgeBaseRole.OWNER},
+    )
+    await knowledge_base_service.delete_knowledge_base(session, access.knowledge_base)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{knowledge_base_id}/claim",
+    response_model=KnowledgeBaseRead,
+    summary="Claim a legacy knowledge base that has no members",
+)
+async def claim_legacy_knowledge_base(
+    knowledge_base_id: UUID,
+    session: DatabaseSession,
+    current_user: CurrentUser,
+) -> KnowledgeBase:
+    if not get_settings().allow_legacy_knowledge_base_claim:
+        raise HTTPException(status_code=403, detail="Legacy knowledge base claim is disabled")
+    try:
+        knowledge_base = await access_control.claim_unowned_knowledge_base(
+            session,
+            knowledge_base_id=knowledge_base_id,
+            user_id=current_user.id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if knowledge_base is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found")
+    return knowledge_base

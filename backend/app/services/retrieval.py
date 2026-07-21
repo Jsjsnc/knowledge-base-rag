@@ -56,6 +56,7 @@ async def vector_search(
     query_embedding: list[float],
     embedding_model: str,
     top_k: int,
+    document_ids: frozenset[UUID] | None = None,
 ) -> list[RetrievalResult]:
     distance = DocumentChunk.embedding.cosine_distance(query_embedding).label("distance")
     statement = (
@@ -72,6 +73,10 @@ async def vector_search(
         .order_by(distance, DocumentChunk.id)
         .limit(top_k)
     )
+    if document_ids is not None:
+        if not document_ids:
+            return []
+        statement = statement.where(Document.id.in_(document_ids))
     rows = (await session.execute(statement)).all()
     results: list[RetrievalResult] = []
     for rank, (chunk, version, document, raw_distance) in enumerate(rows, start=1):
@@ -95,6 +100,7 @@ async def keyword_search(
     knowledge_base_id: UUID,
     query: str,
     top_k: int,
+    document_ids: frozenset[UUID] | None = None,
 ) -> list[RetrievalResult]:
     query_text = build_tsquery(query)
     if not query_text:
@@ -117,6 +123,10 @@ async def keyword_search(
         .order_by(keyword_rank.desc(), DocumentChunk.id)
         .limit(top_k)
     )
+    if document_ids is not None:
+        if not document_ids:
+            return []
+        statement = statement.where(Document.id.in_(document_ids))
     rows = (await session.execute(statement)).all()
     return [
         _from_row(
@@ -143,6 +153,7 @@ async def retrieve(
     query_embedding: list[float] | None = None,
     embedding_model: str | None = None,
     rerank_provider: RerankProvider | None = None,
+    document_ids: frozenset[UUID] | None = None,
 ) -> RetrievalPipelineResult:
     recall_k = max(top_k, candidate_k)
     vector_results: list[RetrievalResult] = []
@@ -156,6 +167,7 @@ async def retrieve(
             query_embedding=query_embedding,
             embedding_model=embedding_model,
             top_k=recall_k if mode is not RetrievalMode.VECTOR else top_k,
+            document_ids=document_ids,
         )
     if mode.uses_keyword:
         keyword_results = await keyword_search(
@@ -163,6 +175,7 @@ async def retrieve(
             knowledge_base_id=knowledge_base_id,
             query=query,
             top_k=recall_k if mode is not RetrievalMode.KEYWORD else top_k,
+            document_ids=document_ids,
         )
 
     if mode is RetrievalMode.VECTOR:

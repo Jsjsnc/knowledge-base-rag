@@ -38,6 +38,11 @@ class DocumentStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class DocumentVisibility(StrEnum):
+    KNOWLEDGE_BASE = "KNOWLEDGE_BASE"
+    RESTRICTED = "RESTRICTED"
+
+
 class IngestionStatus(StrEnum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
@@ -62,6 +67,13 @@ class Document(TimestampMixin, Base):
         Enum(DocumentStatus, native_enum=False, length=20),
         nullable=False,
         default=DocumentStatus.UPLOADED,
+        index=True,
+    )
+    visibility: Mapped[DocumentVisibility] = mapped_column(
+        Enum(DocumentVisibility, native_enum=False, length=30),
+        nullable=False,
+        default=DocumentVisibility.KNOWLEDGE_BASE,
+        server_default=DocumentVisibility.KNOWLEDGE_BASE.value,
         index=True,
     )
 

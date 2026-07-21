@@ -187,17 +187,34 @@ def test_metrics_calculate_hit_recall_mrr_and_p95() -> None:
 @pytest.mark.asyncio
 async def test_prepare_and_run_write_reproducible_artifacts(tmp_path: Path) -> None:
     knowledge_base_id = uuid4()
+    ingestion_job_id = uuid4()
     document_id = uuid4()
     version_id = uuid4()
     chunk_id = uuid4()
+    ingestion_checks = 0
 
     async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal ingestion_checks
+        assert request.headers["Authorization"] == "Bearer eval-token"
         if request.url.path == "/api/v1/knowledge-bases":
             return httpx.Response(201, json={"id": str(knowledge_base_id)})
         if request.url.path.endswith("/documents"):
             return httpx.Response(
                 201,
-                json={"ingestion_job": {"status": "COMPLETED"}},
+                json={
+                    "ingestion_job": {
+                        "id": str(ingestion_job_id),
+                        "status": "PENDING",
+                    }
+                },
+            )
+        if request.url.path == f"/api/v1/ingestion-jobs/{ingestion_job_id}":
+            ingestion_checks += 1
+            return httpx.Response(
+                200,
+                json={
+                    "status": "RUNNING" if ingestion_checks == 1 else "COMPLETED"
+                },
             )
         if request.url.path.endswith("/search"):
             return httpx.Response(
@@ -246,6 +263,8 @@ async def test_prepare_and_run_write_reproducible_artifacts(tmp_path: Path) -> N
         name="Evaluation Test",
         document_paths=[document],
         timeout_seconds=10,
+        api_token="eval-token",
+        poll_interval_seconds=0,
         transport=transport,
     )
     dataset = tmp_path / "questions.jsonl"
@@ -262,12 +281,14 @@ async def test_prepare_and_run_write_reproducible_artifacts(tmp_path: Path) -> N
         output_root=tmp_path / "results",
         allow_unreviewed=False,
         timeout_seconds=10,
+        api_token="eval-token",
         experiment_context={"chunk_size": 800, "embedding_model": "test"},
         transport=transport,
         now=datetime(2026, 7, 20, tzinfo=UTC),
     )
 
     assert prepared_id == knowledge_base_id
+    assert ingestion_checks == 2
     assert artifacts.summary.official is True
     assert artifacts.summary.modes["vector"].hit_at_k["1"] == 1.0
     assert artifacts.summary.modes["vector"].successful_count == 1
@@ -281,3 +302,4 @@ async def test_prepare_and_run_write_reproducible_artifacts(tmp_path: Path) -> N
     assert raw_result["vector_candidate_count"] == 1
     config = json.loads(artifacts.config_path.read_text(encoding="utf-8"))
     assert config["experiment"]["chunk_size"] == 800
+    assert "eval-token" not in artifacts.config_path.read_text(encoding="utf-8")

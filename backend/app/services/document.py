@@ -321,12 +321,17 @@ async def list_documents(
     session: AsyncSession,
     *,
     knowledge_base_id: UUID,
+    document_ids: frozenset[UUID] | None,
     offset: int,
     limit: int,
 ) -> list[Document]:
+    statement = select(Document).where(Document.knowledge_base_id == knowledge_base_id)
+    if document_ids is not None:
+        if not document_ids:
+            return []
+        statement = statement.where(Document.id.in_(document_ids))
     statement = (
-        select(Document)
-        .where(Document.knowledge_base_id == knowledge_base_id)
+        statement
         .order_by(Document.created_at.desc())
         .offset(offset)
         .limit(limit)

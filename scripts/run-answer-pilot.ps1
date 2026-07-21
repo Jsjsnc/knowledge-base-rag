@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)]
     [Guid]$KnowledgeBaseId,
     [switch]$ConfirmPaidRun,
+    [string]$ApiToken,
     [ValidateRange(1, 10)]
     [int]$Limit = 5,
     [int]$Port = 8000
@@ -14,6 +15,13 @@ if (-not $ConfirmPaidRun) {
     throw 'This pilot calls the answer and judge models. Pass -ConfirmPaidRun explicitly.'
 }
 
+if ([string]::IsNullOrWhiteSpace($ApiToken)) {
+    $ApiToken = $env:EVALUATION_API_TOKEN
+}
+if ([string]::IsNullOrWhiteSpace($ApiToken)) {
+    throw 'A JWT access token is required. Pass -ApiToken or set EVALUATION_API_TOKEN.'
+}
+
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $backendRoot = Join-Path $projectRoot 'backend'
 $python = Join-Path $backendRoot '.venv\Scripts\python.exe'
@@ -23,12 +31,14 @@ $resultRoot = Join-Path $projectRoot 'evaluation-results\answer-quality'
 $logRoot = Join-Path $projectRoot 'tmp\answer-evaluation'
 $baseUrl = "http://127.0.0.1:$Port"
 $server = $null
+$previousEvaluationApiToken = $env:EVALUATION_API_TOKEN
 
 if (-not (Test-Path -LiteralPath $python)) {
     throw "Backend virtual environment not found: $python"
 }
 
 New-Item -ItemType Directory -Force -Path $resultRoot, $logRoot | Out-Null
+$env:EVALUATION_API_TOKEN = $ApiToken
 
 Push-Location $backendRoot
 try {
@@ -116,6 +126,7 @@ finally {
         Stop-Process -Id $server.Id
         $server.WaitForExit()
     }
+    $env:EVALUATION_API_TOKEN = $previousEvaluationApiToken
     Pop-Location
 }
 
