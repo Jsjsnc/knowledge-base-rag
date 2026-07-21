@@ -1,7 +1,10 @@
+import json
+from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -21,6 +24,10 @@ from app.rag.retrieval import RetrievalMode
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
+    ChatStreamAnswerResetData,
+    ChatStreamDeltaData,
+    ChatStreamErrorData,
+    ChatStreamStatusData,
     CitationRead,
     ConversationMessageRead,
     ConversationMessagesResponse,
@@ -84,26 +91,105 @@ async def chat_with_knowledge_base(
             detail=str(error),
         ) from error
 
-    return ChatResponse(
-        conversation_id=result.conversation.id,
-        user_message_id=result.user_message.id,
-        assistant_message_id=result.assistant_message.id,
-        answer=result.assistant_message.content,
-        refused=result.assistant_message.is_refusal,
-        refusal_reason=result.assistant_message.refusal_reason,
-        retrieval_mode=result.retrieval.mode,
-        rerank_provider=result.retrieval.rerank_provider,
-        rerank_model=result.retrieval.rerank_model,
-        rerank_total_tokens=result.retrieval.rerank_total_tokens,
-        rerank_latency_ms=result.retrieval.rerank_latency_ms,
-        citations=[
-            CitationRead.model_validate(citation) for citation in result.citations
-        ],
-        model_call=(
-            ModelCallRead.model_validate(result.model_call)
-            if result.model_call is not None
-            else None
-        ),
+    return _answer_response(result)
+
+
+@router.post(
+    "/knowledge-bases/{knowledge_base_id}/chat/stream",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "SSE events: status, delta, answer_reset, citation, done, error",
+            "content": {"text/event-stream": {}},
+        }
+    },
+    summary="使用SSE流式生成带引用的RAG回答",
+)
+async def stream_chat_with_knowledge_base(
+    knowledge_base_id: UUID,
+    request: ChatRequest,
+    session: DatabaseSession,
+) -> StreamingResponse:
+    knowledge_base = await knowledge_base_service.get_knowledge_base(
+        session,
+        knowledge_base_id,
+    )
+    if knowledge_base is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found")
+
+    settings = get_settings()
+    mode = RetrievalMode(settings.retrieval_mode)
+    try:
+        embedding_provider = (
+            create_embedding_provider(settings) if mode.uses_vector else None
+        )
+        rerank_provider = (
+            create_rerank_provider(settings) if mode.uses_rerank else None
+        )
+        llm_provider = create_llm_provider(settings)
+    except (EmbeddingProviderError, LLMProviderError, RerankProviderError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            async for stream_event in chat_service.stream_answer_question(
+                session,
+                knowledge_base=knowledge_base,
+                question=request.question.strip(),
+                conversation_id=request.conversation_id,
+                top_k=request.top_k or settings.retrieval_top_k,
+                embedding_provider=embedding_provider,
+                rerank_provider=rerank_provider,
+                llm_provider=llm_provider,
+                settings=settings,
+            ):
+                yield _serialize_domain_event(stream_event)
+        except (
+            ConversationNotFoundError,
+            ConversationScopeError,
+            KnowledgeBaseIndexMismatchError,
+        ) as error:
+            yield _serialize_sse(
+                "error",
+                ChatStreamErrorData(
+                    code=error.code,
+                    message=str(error),
+                    retryable=False,
+                ).model_dump(),
+            )
+        except (
+            EmbeddingProviderError,
+            LLMProviderError,
+            RerankProviderError,
+        ) as error:
+            yield _serialize_sse(
+                "error",
+                ChatStreamErrorData(
+                    code=error.code,
+                    message=str(error),
+                    retryable=True,
+                ).model_dump(),
+            )
+        except Exception:
+            yield _serialize_sse(
+                "error",
+                ChatStreamErrorData(
+                    code="INTERNAL_STREAM_ERROR",
+                    message="Streaming response failed unexpectedly",
+                    retryable=False,
+                ).model_dump(),
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -133,6 +219,7 @@ async def get_conversation_messages(
                 turn_index=item.message.turn_index,
                 role=item.message.role,
                 content=item.message.content,
+                retrieval_query=item.message.retrieval_query,
                 refused=item.message.is_refusal,
                 refusal_reason=item.message.refusal_reason,
                 retrieval_mode=item.message.retrieval_mode,
@@ -151,3 +238,58 @@ async def get_conversation_messages(
             for item in results
         ],
     )
+
+
+def _answer_response(result: chat_service.AnswerResult) -> ChatResponse:
+    return ChatResponse(
+        conversation_id=result.conversation.id,
+        user_message_id=result.user_message.id,
+        assistant_message_id=result.assistant_message.id,
+        answer=result.assistant_message.content,
+        retrieval_query=result.retrieval_query,
+        refused=result.assistant_message.is_refusal,
+        refusal_reason=result.assistant_message.refusal_reason,
+        retrieval_mode=result.retrieval.mode,
+        rerank_provider=result.retrieval.rerank_provider,
+        rerank_model=result.retrieval.rerank_model,
+        rerank_total_tokens=result.retrieval.rerank_total_tokens,
+        rerank_latency_ms=result.retrieval.rerank_latency_ms,
+        citations=[
+            CitationRead.model_validate(citation) for citation in result.citations
+        ],
+        query_rewrite_call=(
+            ModelCallRead.model_validate(result.query_rewrite_call)
+            if result.query_rewrite_call is not None
+            else None
+        ),
+        model_call=(
+            ModelCallRead.model_validate(result.model_call)
+            if result.model_call is not None
+            else None
+        ),
+    )
+
+
+def _serialize_domain_event(event: chat_service.AnswerStreamEvent) -> str:
+    if event.event == "status":
+        data = ChatStreamStatusData.model_validate(event.data).model_dump(
+            exclude_none=True
+        )
+    elif event.event == "delta":
+        data = ChatStreamDeltaData.model_validate(event.data).model_dump()
+    elif event.event == "answer_reset":
+        data = ChatStreamAnswerResetData.model_validate(event.data).model_dump()
+    elif event.event == "citation":
+        data = CitationRead.model_validate(event.data).model_dump(mode="json")
+    elif event.event == "done":
+        if not isinstance(event.data, chat_service.AnswerResult):
+            raise TypeError("done event must contain an AnswerResult")
+        data = _answer_response(event.data).model_dump(mode="json")
+    else:
+        raise ValueError(f"Unsupported stream event: {event.event}")
+    return _serialize_sse(event.event, data)
+
+
+def _serialize_sse(event: str, data: object) -> str:
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {payload}\n\n"

@@ -2,8 +2,9 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M1.8 V2分块消融与检索模式定型。知识库CRUD、版本化摄取、来源感知分块、
-> 混合检索、可选Rerank、带引用回答和可重复评测已完成；当前数据驱动默认值为300/45分块与Hybrid检索。
+> 当前状态：M2.1 多轮查询改写与SSE流式回答。知识库CRUD、版本化摄取、来源感知分块、
+> 混合检索、可选Rerank、带引用回答、查询改写、流式输出和可重复评测已完成；当前数据驱动
+> 默认值为300/45分块与Hybrid检索。
 
 ## 项目目标
 
@@ -39,6 +40,7 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - `GET /api/v1/ingestion-jobs/{id}`：查询摄取任务状态
 - `POST /api/v1/knowledge-bases/{id}/search`：执行向量、关键词、混合或Rerank检索
 - `POST /api/v1/knowledge-bases/{id}/chat`：生成带来源引用的RAG回答
+- `POST /api/v1/knowledge-bases/{id}/chat/stream`：以SSE事件流生成回答、引用和完成信息
 - `GET /api/v1/conversations/{id}/messages`：查询会话消息、引用和模型调用记录
 - `GET /docs`：Swagger UI
 - `GET /redoc`：ReDoc
@@ -207,7 +209,7 @@ RETRIEVAL_MODE=hybrid
 当前回答链路为：
 
 ```text
-问题 → 向量与关键词候选 → RRF融合 → 可选Rerank → 相关度阈值
+原问题 + 会话历史 → 可选独立查询改写 → 向量与关键词候选 → RRF融合 → 可选Rerank → 相关度阈值
 → 上下文组装与[S1]来源编号 → LLM生成 → 引用编号校验
 → 保存消息、引用快照、Token、耗时和估算成本
 ```
@@ -219,10 +221,16 @@ RETRIEVAL_MODE=hybrid
 - 文档内容在提示词中被标记为不可信数据，不能覆盖系统指令。
 - 引用保存文档位置、正文及向量、关键词、RRF、Rerank分数和排名快照。
 - 价格不硬编码；只有配置当前模型的输入、输出Token单价后才估算成本。
+- 首轮问题直接检索；后续问题默认先改写为独立问题，原问题仍用于最终回答。
+- `messages.content`保存原问题，`messages.retrieval_query`保存实际检索问题，两类模型调用分别审计。
+- 查询改写失败时记录失败调用并回退原问题，不因辅助步骤故障中断整个问答。
+- SSE接口输出`status`、`delta`、`citation`、`done`和结构化`error`事件；引用校验失败时额外
+  输出`answer_reset`，要求客户端丢弃已展示的无效文本并替换为拒答。
+- 流式回答完整结束并通过引用校验后才保存助手消息；中途失败不会写入半截回答。
 
 百炼OpenAI兼容配置示例已写入`.env.example`。真实模型首次验收必须新建知识库并重新上传
 示例文档；使用`local_hash`创建的旧索引不能直接切换到`text-embedding-v4`查询。
-详细设计、拒答原因和Swagger验收步骤见
+详细设计、SSE事件协议、拒答原因和验收步骤见
 [带引用的RAG回答设计](docs/rag-answering.md)。
 
 ## 检索评测

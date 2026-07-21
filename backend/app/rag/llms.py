@@ -1,3 +1,5 @@
+import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -24,6 +26,14 @@ class LLMCompletion:
     provider_request_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class LLMStreamChunk:
+    """One text delta or the final usage-bearing completion."""
+
+    delta: str = ""
+    completion: LLMCompletion | None = None
+
+
 class LLMProvider(Protocol):
     @property
     def provider_name(self) -> str: ...
@@ -32,6 +42,8 @@ class LLMProvider(Protocol):
     def model_name(self) -> str: ...
 
     async def complete(self, messages: list[LLMChatMessage]) -> LLMCompletion: ...
+
+    def stream(self, messages: list[LLMChatMessage]) -> AsyncIterator[LLMStreamChunk]: ...
 
 
 class OpenAICompatibleLLMProvider:
@@ -67,18 +79,7 @@ class OpenAICompatibleLLMProvider:
         return self._model_name
 
     async def complete(self, messages: list[LLMChatMessage]) -> LLMCompletion:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        payload = {
-            "model": self.model_name,
-            "messages": [
-                {"role": message.role, "content": message.content}
-                for message in messages
-            ],
-            "temperature": self.temperature,
-            "stream": False,
-        }
+        payload = self._payload(messages, stream=False)
         try:
             async with httpx.AsyncClient(
                 timeout=self.timeout_seconds,
@@ -86,7 +87,7 @@ class OpenAICompatibleLLMProvider:
             ) as client:
                 response = await client.post(
                     f"{self.base_url}/chat/completions",
-                    headers=headers,
+                    headers=self._headers(),
                     json=payload,
                 )
                 response.raise_for_status()
@@ -117,6 +118,99 @@ class OpenAICompatibleLLMProvider:
             total_tokens=total_tokens,
             provider_request_id=request_id,
         )
+
+    async def stream(
+        self,
+        messages: list[LLMChatMessage],
+    ) -> AsyncIterator[LLMStreamChunk]:
+        """Yield OpenAI-compatible SSE text deltas, then one final completion."""
+
+        content_parts: list[str] = []
+        input_tokens = 0
+        output_tokens = 0
+        total_tokens = 0
+        request_id: str | None = None
+        payload = self._payload(messages, stream=True)
+        payload["stream_options"] = {"include_usage": True}
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self.transport,
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=payload,
+                ) as response:
+                    response.raise_for_status()
+                    request_id = response.headers.get("x-request-id")
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw_data = line[5:].strip()
+                        if not raw_data:
+                            continue
+                        if raw_data == "[DONE]":
+                            break
+                        body = json.loads(raw_data)
+                        body_request_id = body.get("id")
+                        if request_id is None and body_request_id is not None:
+                            request_id = str(body_request_id)
+                        usage = body.get("usage")
+                        if isinstance(usage, dict):
+                            input_tokens = int(usage.get("prompt_tokens", 0))
+                            output_tokens = int(usage.get("completion_tokens", 0))
+                            total_tokens = int(
+                                usage.get(
+                                    "total_tokens",
+                                    input_tokens + output_tokens,
+                                )
+                            )
+                        choices = body.get("choices", [])
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta", {}).get("content")
+                        if isinstance(delta, str) and delta:
+                            content_parts.append(delta)
+                            yield LLMStreamChunk(delta=delta)
+        except (httpx.HTTPError, json.JSONDecodeError, TypeError, ValueError) as error:
+            raise LLMProviderError("LLM streaming request failed") from error
+
+        content = "".join(content_parts).strip()
+        if not content:
+            raise LLMProviderError("LLM service returned an empty streamed answer")
+        yield LLMStreamChunk(
+            completion=LLMCompletion(
+                content=content,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_tokens=total_tokens,
+                provider_request_id=request_id,
+            )
+        )
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _payload(
+        self,
+        messages: list[LLMChatMessage],
+        *,
+        stream: bool,
+    ) -> dict[str, object]:
+        return {
+            "model": self.model_name,
+            "messages": [
+                {"role": message.role, "content": message.content}
+                for message in messages
+            ],
+            "temperature": self.temperature,
+            "stream": stream,
+        }
 
 
 def create_llm_provider(settings: Settings) -> LLMProvider:

@@ -128,6 +128,7 @@ knowledge_bases
 | `messages.role` | VARCHAR(20) | `USER`或`ASSISTANT` |
 | `messages.turn_index` | INTEGER | 会话内轮次号，同轮用户消息和助手消息共享 |
 | `messages.content` | TEXT | 问题、回答或拒答文案 |
+| `messages.retrieval_query` | TEXT | 用户原问题改写后实际用于检索的查询；助手消息为空 |
 | `messages.is_refusal` | BOOLEAN | 是否为系统拒答 |
 | `messages.refusal_reason` | VARCHAR(100) | 可统计的拒答原因代码 |
 | `messages.retrieval_mode` | VARCHAR(30) | 助手回答实际使用的检索模式 |
@@ -147,6 +148,8 @@ knowledge_bases
 
 ## model_call_logs
 
-记录一次LLM请求的Provider、模型、成功/失败状态、输入/输出/总Token、耗时、请求ID、
-估算成本及币种。失败调用保留结构化错误，但不保存远程服务的内部响应正文或密钥。
-检索阈值提前拒答不会调用模型，因此对应回答没有模型调用日志。
+记录一次LLM请求的Provider、模型、用途、成功/失败状态、输入/输出/总Token、耗时、请求ID、
+估算成本及币种。`purpose`区分`QUERY_REWRITE`和`ANSWER_GENERATION`：成功的查询改写调用关联
+用户消息，成功的回答生成调用关联助手消息。回答生成在落库前失败时还没有助手消息，因此失败日志
+只关联会话。失败调用保留结构化错误，但不保存远程服务的内部响应正文或密钥。检索阈值提前拒答
+不会调用回答模型，因此对应助手消息没有`ANSWER_GENERATION`日志。

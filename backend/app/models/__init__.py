@@ -6,6 +6,7 @@ from app.models.chat import (
     MessageCitation,
     MessageRole,
     ModelCallLog,
+    ModelCallPurpose,
     ModelCallStatus,
 )
 from app.models.document import (
@@ -31,5 +32,6 @@ __all__ = [
     "MessageCitation",
     "MessageRole",
     "ModelCallLog",
+    "ModelCallPurpose",
     "ModelCallStatus",
 ]

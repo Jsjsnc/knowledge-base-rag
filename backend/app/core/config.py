@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     rag_min_rerank_score: float = Field(default=0.2, ge=0, le=1)
     rag_context_max_chars: int = Field(default=12000, ge=200)
     rag_history_message_limit: int = Field(default=6, ge=0, le=100)
+    rag_query_rewrite_enabled: bool = True
+    rag_query_rewrite_max_chars: int = Field(default=1000, ge=20, le=4000)
     rerank_provider: str = "local_overlap"
     rerank_base_url: str = ""
     rerank_api_key: str = ""

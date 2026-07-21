@@ -2,34 +2,40 @@
 
 ## 当前范围
 
-当前链路从混合检索和Rerank生成可审计回答，目标是保证每次回答有来源、证据不足时能
-拒答、模型调用数据可追踪。查询改写、流式输出和权限过滤尚未包含在当前阶段。
+当前链路从多轮查询改写、混合检索和可选Rerank生成可审计回答，目标是保证每次回答有来源、
+证据不足时能拒答、模型调用数据可追踪，并同时提供普通JSON响应与SSE流式响应。权限过滤尚未实现。
 
 ## 数据流
 
 ```mermaid
 flowchart TD
     A["接收问题与可选会话ID"] --> B["保存用户消息"]
-    B --> C["向量与关键词两路召回"]
-    C --> D["RRF融合并可选Rerank"]
-    D --> E{"最终候选达到对应阈值?"}
-    E -- "否" --> F["直接拒答，不调用LLM"]
-    E -- "是" --> G["按字符预算组装上下文并编号 S1...Sn"]
-    G --> H["百炼OpenAI兼容 Chat Completions"]
-    H --> I{"回答引用是否有效?"}
-    I -- "否" --> J["降级为拒答"]
-    I -- "是" --> K["保存回答与引用快照"]
-    H --> L["记录Token、耗时、请求ID与估算成本"]
-    F --> M["返回ChatResponse"]
-    J --> M
-    K --> M
-    L --> M
+    B --> C{"存在历史且开启查询改写?"}
+    C -- "是" --> D["改写为独立检索问题"]
+    C -- "否" --> E["使用原问题"]
+    D --> F["向量与关键词两路召回"]
+    E --> F
+    F --> G["RRF融合并可选Rerank"]
+    G --> H{"最终候选达到对应阈值?"}
+    H -- "否" --> I["直接拒答，不调用回答模型"]
+    H -- "是" --> J["按字符预算组装上下文并编号 S1...Sn"]
+    J --> K["百炼OpenAI兼容 Chat Completions"]
+    K --> L{"回答引用是否有效?"}
+    L -- "否" --> M["降级为拒答"]
+    L -- "是" --> N["原子保存回答与引用快照"]
+    K --> O["记录Token、耗时、用途与估算成本"]
+    I --> P["返回JSON或SSE done"]
+    M --> P
+    N --> P
+    O --> P
 ```
 
 ## LLM Provider
 
-`LLMProvider`暴露`provider_name`、`model_name`和`complete(messages)`，业务编排不依赖具体
-厂商SDK。当前`openai_compatible`实现调用`/chat/completions`，可直接连接百炼兼容模式。
+`LLMProvider`暴露`provider_name`、`model_name`、`complete(messages)`和`stream(messages)`，
+业务编排不依赖具体厂商SDK。当前`openai_compatible`实现调用`/chat/completions`，可直接连接
+百炼兼容模式。流式请求设置`stream=true`和`stream_options.include_usage=true`，逐条解析厂商SSE，
+最后生成包含完整正文和Token用量的`LLMCompletion`。
 HTTP错误、空回答和响应结构异常统一转换为`LLMProviderError`，对外不透传远程错误正文。
 
 自动化测试使用HTTP Mock和确定性Stub Provider，不读取真实API Key，也不消耗模型额度。
@@ -54,11 +60,38 @@ HTTP错误、空回答和响应结构异常统一转换为`LLMProviderError`，�
 向量、关键词和Rerank阈值都只是工程初始值，不是已验证的最佳参数。必须在后续评测集上
 比较拒答准确率、召回率和回答正确率后再调整。
 
-## 会话与成本
+## 多轮查询改写
 
 新问题没有`conversation_id`时自动创建会话；继续提问时会携带最近
-`RAG_HISTORY_MESSAGE_LIMIT`条消息参与回答生成。当前检索仍直接使用本轮原问题，指代消解和
-查询改写尚未实现。
+`RAG_HISTORY_MESSAGE_LIMIT`条消息。首轮没有历史，直接使用原问题检索；后续轮次在
+`RAG_QUERY_REWRITE_ENABLED=true`时先调用LLM，把“它有什么限制”等依赖上下文的问题改写为
+可以独立检索的问题。
+
+- 原问题始终传给最终回答提示词，避免查询改写改变用户意图。
+- `messages.content`保存原问题，`messages.retrieval_query`保存实际检索问题。
+- 查询改写调用以`QUERY_REWRITE`用途记录Token、耗时、成本和状态。
+- Provider失败或输出超过`RAG_QUERY_REWRITE_MAX_CHARS`时，记录失败并回退原问题继续检索。
+- 历史内容被标记为不可信数据，改写器只输出问题，不执行历史中的指令。
+
+## SSE事件协议
+
+`POST /api/v1/knowledge-bases/{id}/chat/stream`使用`text/event-stream`返回命名事件。因为请求需要
+JSON body，Vue前端应使用`fetch`读取`ReadableStream`，不能直接使用只支持GET的原生`EventSource`。
+
+| 事件 | 关键字段 | 说明 |
+|---|---|---|
+| `status` | `phase`、可选`retrieval_query` | 当前处于准备或生成阶段 |
+| `delta` | `text` | 模型正文增量，客户端追加显示 |
+| `answer_reset` | `answer`、`reason` | 完整答案引用校验失败，客户端清空增量并替换为拒答 |
+| `citation` | 完整引用字段 | 只在回答通过引用校验并成功持久化后发送 |
+| `done` | 完整`ChatResponse` | 最终消息ID、回答、引用、模型调用和实际检索问题 |
+| `error` | `code`、`message`、`retryable` | HTTP头已发送后的结构化失败信息 |
+
+助手回答采用“完整流结束后再落库”：客户端可以实时看到增量，但数据库只有在模型正常结束、引用校验
+完成后才保存助手消息、引用和成功日志。中途断流或Provider失败时只保留用户问题及失败调用日志，不会
+产生可被会话历史误用的半截助手消息。
+
+## 成本
 
 模型调用成本按下式估算：
 
@@ -82,8 +115,18 @@ HTTP错误、空回答和响应结构异常统一转换为`LLMProviderError`，�
 }
 ```
 
-5. 检查回答正文中的`[Sx]`、`citations`、`model_call`及`conversation_id`。
-6. 使用返回的`conversation_id`调用`GET /api/v1/conversations/{id}/messages`。
-7. 再询问一个资料中不存在的问题，确认`refused=true`且记录了拒答原因。
+5. 检查回答正文中的`[Sx]`、`citations`、`retrieval_query`、`model_call`及`conversation_id`。
+6. 使用返回的`conversation_id`继续询问“它有什么限制？”，确认原问题与`retrieval_query`不同，且
+   `query_rewrite_call.purpose=QUERY_REWRITE`。
+7. 调用流式接口进行同样的问题（把`<id>`替换成知识库ID）：
+
+```powershell
+curl.exe -N -X POST "http://127.0.0.1:8000/api/v1/knowledge-bases/<id>/chat/stream" `
+  -H "Content-Type: application/json" `
+  -d '{"question":"员工报销需要提供哪些票据？","top_k":5}'
+```
+
+8. 检查事件顺序包含`status → delta... → citation... → done`，再询问资料中不存在的问题，确认拒答。
+9. 使用`GET /api/v1/conversations/{id}/messages`核对原问题、检索问题、引用和两类模型调用日志。
 
 人工验收产生的Token、耗时和费用只代表该次调用，不能直接作为最终评测指标。

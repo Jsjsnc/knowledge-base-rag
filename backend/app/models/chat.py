@@ -36,6 +36,11 @@ class ModelCallStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class ModelCallPurpose(StrEnum):
+    QUERY_REWRITE = "QUERY_REWRITE"
+    ANSWER_GENERATION = "ANSWER_GENERATION"
+
+
 class Conversation(TimestampMixin, Base):
     """A question-answering session scoped to one knowledge base."""
 
@@ -78,6 +83,7 @@ class Message(Base):
     )
     turn_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    retrieval_query: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_refusal: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
@@ -161,6 +167,12 @@ class ModelCallLog(Base):
     )
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     model: Mapped[str] = mapped_column(String(200), nullable=False)
+    purpose: Mapped[ModelCallPurpose] = mapped_column(
+        Enum(ModelCallPurpose, native_enum=False, length=30),
+        nullable=False,
+        default=ModelCallPurpose.ANSWER_GENERATION,
+        server_default=ModelCallPurpose.ANSWER_GENERATION.value,
+    )
     status: Mapped[ModelCallStatus] = mapped_column(
         Enum(ModelCallStatus, native_enum=False, length=20),
         nullable=False,

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from app.models.chat import MessageRole, ModelCallStatus
+from app.models.chat import MessageRole, ModelCallPurpose, ModelCallStatus
 from app.rag.retrieval import RetrievalMode
 
 
@@ -56,6 +56,7 @@ class ModelCallRead(BaseModel):
     id: UUID
     provider: str
     model: str
+    purpose: ModelCallPurpose
     status: ModelCallStatus
     input_tokens: int
     output_tokens: int
@@ -72,6 +73,7 @@ class ChatResponse(BaseModel):
     user_message_id: UUID
     assistant_message_id: UUID
     answer: str
+    retrieval_query: str
     refused: bool
     refusal_reason: str | None
     retrieval_mode: RetrievalMode
@@ -80,7 +82,29 @@ class ChatResponse(BaseModel):
     rerank_total_tokens: int
     rerank_latency_ms: int | None
     citations: list[CitationRead]
+    query_rewrite_call: ModelCallRead | None
     model_call: ModelCallRead | None
+
+
+class ChatStreamStatusData(BaseModel):
+    phase: str
+    retrieval_query: str | None = None
+    retrieved_count: int | None = None
+
+
+class ChatStreamDeltaData(BaseModel):
+    text: str
+
+
+class ChatStreamAnswerResetData(BaseModel):
+    answer: str
+    reason: str | None
+
+
+class ChatStreamErrorData(BaseModel):
+    code: str
+    message: str
+    retryable: bool
 
 
 class ConversationMessageRead(BaseModel):
@@ -88,6 +112,7 @@ class ConversationMessageRead(BaseModel):
     turn_index: int
     role: MessageRole
     content: str
+    retrieval_query: str | None
     refused: bool
     refusal_reason: str | None
     retrieval_mode: str | None

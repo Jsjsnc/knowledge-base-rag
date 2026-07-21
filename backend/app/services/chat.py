@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -14,6 +15,7 @@ from app.models.chat import (
     MessageCitation,
     MessageRole,
     ModelCallLog,
+    ModelCallPurpose,
     ModelCallStatus,
 )
 from app.models.knowledge_base import KnowledgeBase
@@ -23,6 +25,7 @@ from app.rag.answering import (
     HistoryMessage,
     assemble_context,
     build_answer_messages,
+    build_query_rewrite_messages,
     validate_answer_citations,
 )
 from app.rag.embeddings import EmbeddingProvider
@@ -32,7 +35,7 @@ from app.rag.exceptions import (
     KnowledgeBaseIndexMismatchError,
     LLMProviderError,
 )
-from app.rag.llms import LLMCompletion, LLMProvider
+from app.rag.llms import LLMChatMessage, LLMCompletion, LLMProvider
 from app.rag.rerankers import RerankProvider
 from app.rag.retrieval import RetrievalMode
 from app.services.retrieval import (
@@ -49,6 +52,8 @@ class AnswerResult:
     assistant_message: Message
     citations: tuple[MessageCitation, ...]
     model_call: ModelCallLog | None
+    query_rewrite_call: ModelCallLog | None
+    retrieval_query: str
     retrieval: RetrievalPipelineResult
 
 
@@ -57,6 +62,24 @@ class ConversationMessageResult:
     message: Message
     citations: tuple[MessageCitation, ...]
     model_call: ModelCallLog | None
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerStreamEvent:
+    event: str
+    data: object
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedGeneration:
+    conversation: Conversation
+    user_message: Message
+    turn_index: int
+    retrieval_query: str
+    query_rewrite_call: ModelCallLog | None
+    retrieval: RetrievalPipelineResult
+    context: tuple[ContextSource, ...]
+    messages: list[LLMChatMessage]
 
 
 async def answer_question(
@@ -71,6 +94,137 @@ async def answer_question(
     llm_provider: LLMProvider,
     settings: Settings,
 ) -> AnswerResult:
+    prepared = await _prepare_generation(
+        session,
+        knowledge_base=knowledge_base,
+        question=question,
+        conversation_id=conversation_id,
+        top_k=top_k,
+        embedding_provider=embedding_provider,
+        rerank_provider=rerank_provider,
+        llm_provider=llm_provider,
+        settings=settings,
+    )
+    if isinstance(prepared, AnswerResult):
+        return prepared
+
+    started_at = perf_counter()
+    try:
+        completion = await llm_provider.complete(prepared.messages)
+    except LLMProviderError as error:
+        await _audit_generation_failure(
+            session,
+            prepared=prepared,
+            provider=llm_provider,
+            error=error,
+            latency_ms=_elapsed_ms(started_at),
+            settings=settings,
+        )
+        raise
+
+    return await _persist_generated_answer(
+        session,
+        prepared=prepared,
+        provider=llm_provider,
+        completion=completion,
+        latency_ms=_elapsed_ms(started_at),
+        settings=settings,
+    )
+
+
+async def stream_answer_question(
+    session: AsyncSession,
+    *,
+    knowledge_base: KnowledgeBase,
+    question: str,
+    conversation_id: UUID | None,
+    top_k: int,
+    embedding_provider: EmbeddingProvider | None,
+    rerank_provider: RerankProvider | None,
+    llm_provider: LLMProvider,
+    settings: Settings,
+) -> AsyncIterator[AnswerStreamEvent]:
+    """Run the RAG pipeline and expose generation as domain-level stream events."""
+
+    yield AnswerStreamEvent("status", {"phase": "preparing"})
+    prepared = await _prepare_generation(
+        session,
+        knowledge_base=knowledge_base,
+        question=question,
+        conversation_id=conversation_id,
+        top_k=top_k,
+        embedding_provider=embedding_provider,
+        rerank_provider=rerank_provider,
+        llm_provider=llm_provider,
+        settings=settings,
+    )
+    if isinstance(prepared, AnswerResult):
+        yield AnswerStreamEvent("delta", {"text": prepared.assistant_message.content})
+        yield AnswerStreamEvent("done", prepared)
+        return
+
+    yield AnswerStreamEvent(
+        "status",
+        {
+            "phase": "generating",
+            "retrieval_query": prepared.retrieval_query,
+            "retrieved_count": len(prepared.context),
+        },
+    )
+    started_at = perf_counter()
+    completion: LLMCompletion | None = None
+    try:
+        async for chunk in llm_provider.stream(prepared.messages):
+            if chunk.delta:
+                yield AnswerStreamEvent("delta", {"text": chunk.delta})
+            if chunk.completion is not None:
+                completion = chunk.completion
+        if completion is None:
+            raise LLMProviderError("LLM stream ended without completion metadata")
+    except LLMProviderError as error:
+        await _audit_generation_failure(
+            session,
+            prepared=prepared,
+            provider=llm_provider,
+            error=error,
+            latency_ms=_elapsed_ms(started_at),
+            settings=settings,
+        )
+        raise
+
+    result = await _persist_generated_answer(
+        session,
+        prepared=prepared,
+        provider=llm_provider,
+        completion=completion,
+        latency_ms=_elapsed_ms(started_at),
+        settings=settings,
+    )
+    if result.assistant_message.is_refusal and completion.content != REFUSAL_ANSWER:
+        yield AnswerStreamEvent(
+            "answer_reset",
+            {
+                "answer": result.assistant_message.content,
+                "reason": result.assistant_message.refusal_reason,
+            },
+        )
+    for citation in result.citations:
+        yield AnswerStreamEvent("citation", citation)
+    yield AnswerStreamEvent("done", result)
+
+
+async def _prepare_generation(
+    session: AsyncSession,
+    *,
+    knowledge_base: KnowledgeBase,
+    question: str,
+    conversation_id: UUID | None,
+    top_k: int,
+    embedding_provider: EmbeddingProvider | None,
+    rerank_provider: RerankProvider | None,
+    llm_provider: LLMProvider,
+    settings: Settings,
+) -> AnswerResult | _PreparedGeneration:
     mode = RetrievalMode(settings.retrieval_mode)
     if mode.uses_vector:
         if embedding_provider is None:
@@ -97,21 +251,32 @@ async def answer_question(
         role=MessageRole.USER,
         turn_index=turn_index,
         content=question,
+        retrieval_query=question,
     )
     conversation.updated_at = datetime.now(UTC)
     session.add(user_message)
     await session.commit()
     await session.refresh(user_message)
 
+    retrieval_query, query_rewrite_call = await _rewrite_query(
+        session,
+        conversation=conversation,
+        user_message=user_message,
+        question=question,
+        history=history,
+        provider=llm_provider,
+        settings=settings,
+    )
+
     query_embedding = (
-        await embedding_provider.embed_query(question)
+        await embedding_provider.embed_query(retrieval_query)
         if embedding_provider is not None and mode.uses_vector
         else None
     )
     retrieval = await retrieve(
         session,
         knowledge_base_id=knowledge_base.id,
-        query=question,
+        query=retrieval_query,
         mode=mode,
         query_embedding=query_embedding,
         embedding_model=(
@@ -140,6 +305,7 @@ async def answer_question(
             turn_index=turn_index,
             retrieval=retrieval,
             reason="INSUFFICIENT_RETRIEVAL_SCORE",
+            query_rewrite_call=query_rewrite_call,
         )
 
     context = assemble_context(
@@ -154,6 +320,7 @@ async def answer_question(
             turn_index=turn_index,
             retrieval=retrieval,
             reason="EMPTY_CONTEXT",
+            query_rewrite_call=query_rewrite_call,
         )
 
     messages = build_answer_messages(
@@ -161,34 +328,30 @@ async def answer_question(
         context=context,
         history=history,
     )
-    started_at = perf_counter()
-    try:
-        completion = await llm_provider.complete(messages)
-    except LLMProviderError as error:
-        latency_ms = _elapsed_ms(started_at)
-        session.add(
-            ModelCallLog(
-                conversation_id=conversation.id,
-                provider=llm_provider.provider_name,
-                model=llm_provider.model_name,
-                status=ModelCallStatus.FAILED,
-                input_tokens=0,
-                output_tokens=0,
-                total_tokens=0,
-                latency_ms=latency_ms,
-                estimated_cost=Decimal("0"),
-                cost_currency=settings.llm_cost_currency,
-                error_code=error.code,
-                error_message=str(error)[:1000],
-            )
-        )
-        await session.commit()
-        raise
+    return _PreparedGeneration(
+        conversation=conversation,
+        user_message=user_message,
+        turn_index=turn_index,
+        retrieval_query=retrieval_query,
+        query_rewrite_call=query_rewrite_call,
+        retrieval=retrieval,
+        context=context.sources,
+        messages=messages,
+    )
 
-    latency_ms = _elapsed_ms(started_at)
+
+async def _persist_generated_answer(
+    session: AsyncSession,
+    *,
+    prepared: _PreparedGeneration,
+    provider: LLMProvider,
+    completion: LLMCompletion,
+    latency_ms: int,
+    settings: Settings,
+) -> AnswerResult:
     validation = validate_answer_citations(
         completion.content,
-        available_source_indices={source.source_index for source in context.sources},
+        available_source_indices={source.source_index for source in prepared.context},
     )
     if not validation.is_valid:
         reason = (
@@ -204,23 +367,23 @@ async def answer_question(
         answer = completion.content
         is_refusal = False
         sources_by_index = {
-            source.source_index: source for source in context.sources
+            source.source_index: source for source in prepared.context
         }
         cited_sources = tuple(
             sources_by_index[index] for index in validation.cited_indices
         )
 
     assistant_message = Message(
-        conversation_id=conversation.id,
+        conversation_id=prepared.conversation.id,
         role=MessageRole.ASSISTANT,
-        turn_index=turn_index,
+        turn_index=prepared.turn_index,
         content=answer,
         is_refusal=is_refusal,
         refusal_reason=reason,
-        retrieval_mode=retrieval.mode.value,
-        rerank_model=retrieval.rerank_model,
+        retrieval_mode=prepared.retrieval.mode.value,
+        rerank_model=prepared.retrieval.rerank_model,
     )
-    conversation.updated_at = datetime.now(UTC)
+    prepared.conversation.updated_at = datetime.now(UTC)
     session.add(assistant_message)
     await session.flush()
 
@@ -230,24 +393,27 @@ async def answer_question(
     )
     session.add_all(citations)
     model_call = _successful_model_call(
-        conversation_id=conversation.id,
+        conversation_id=prepared.conversation.id,
         message_id=assistant_message.id,
-        provider=llm_provider,
+        provider=provider,
         completion=completion,
         latency_ms=latency_ms,
         settings=settings,
+        purpose=ModelCallPurpose.ANSWER_GENERATION,
     )
     session.add(model_call)
     await session.commit()
     await session.refresh(assistant_message)
     await session.refresh(model_call)
     return AnswerResult(
-        conversation=conversation,
-        user_message=user_message,
+        conversation=prepared.conversation,
+        user_message=prepared.user_message,
         assistant_message=assistant_message,
         citations=citations,
         model_call=model_call,
-        retrieval=retrieval,
+        query_rewrite_call=prepared.query_rewrite_call,
+        retrieval_query=prepared.retrieval_query,
+        retrieval=prepared.retrieval,
     )
 
 
@@ -359,6 +525,99 @@ async def _load_history(
     ]
 
 
+async def _rewrite_query(
+    session: AsyncSession,
+    *,
+    conversation: Conversation,
+    user_message: Message,
+    question: str,
+    history: list[HistoryMessage],
+    provider: LLMProvider,
+    settings: Settings,
+) -> tuple[str, ModelCallLog | None]:
+    if not settings.rag_query_rewrite_enabled or not history:
+        return question, None
+
+    started_at = perf_counter()
+    try:
+        completion = await provider.complete(
+            build_query_rewrite_messages(question=question, history=history)
+        )
+    except LLMProviderError as error:
+        model_call = _failed_model_call(
+            conversation_id=conversation.id,
+            message_id=user_message.id,
+            provider=provider,
+            purpose=ModelCallPurpose.QUERY_REWRITE,
+            latency_ms=_elapsed_ms(started_at),
+            settings=settings,
+            error_code=error.code,
+            error_message=str(error),
+        )
+        session.add(model_call)
+        await session.commit()
+        await session.refresh(model_call)
+        return question, model_call
+
+    retrieval_query = completion.content.strip()
+    if len(retrieval_query) > settings.rag_query_rewrite_max_chars:
+        model_call = _failed_model_call(
+            conversation_id=conversation.id,
+            message_id=user_message.id,
+            provider=provider,
+            purpose=ModelCallPurpose.QUERY_REWRITE,
+            latency_ms=_elapsed_ms(started_at),
+            settings=settings,
+            error_code="INVALID_QUERY_REWRITE",
+            error_message="Rewritten query exceeded the configured length limit",
+            completion=completion,
+        )
+        session.add(model_call)
+        await session.commit()
+        await session.refresh(model_call)
+        return question, model_call
+
+    user_message.retrieval_query = retrieval_query
+    model_call = _successful_model_call(
+        conversation_id=conversation.id,
+        message_id=user_message.id,
+        provider=provider,
+        completion=completion,
+        latency_ms=_elapsed_ms(started_at),
+        settings=settings,
+        purpose=ModelCallPurpose.QUERY_REWRITE,
+    )
+    session.add(model_call)
+    await session.commit()
+    await session.refresh(user_message)
+    await session.refresh(model_call)
+    return retrieval_query, model_call
+
+
+async def _audit_generation_failure(
+    session: AsyncSession,
+    *,
+    prepared: _PreparedGeneration,
+    provider: LLMProvider,
+    error: LLMProviderError,
+    latency_ms: int,
+    settings: Settings,
+) -> None:
+    session.add(
+        _failed_model_call(
+            conversation_id=prepared.conversation.id,
+            message_id=None,
+            provider=provider,
+            purpose=ModelCallPurpose.ANSWER_GENERATION,
+            latency_ms=latency_ms,
+            settings=settings,
+            error_code=error.code,
+            error_message=str(error),
+        )
+    )
+    await session.commit()
+
+
 async def _persist_refusal(
     session: AsyncSession,
     *,
@@ -367,6 +626,7 @@ async def _persist_refusal(
     turn_index: int,
     retrieval: RetrievalPipelineResult,
     reason: str,
+    query_rewrite_call: ModelCallLog | None,
 ) -> AnswerResult:
     assistant_message = Message(
         conversation_id=conversation.id,
@@ -388,6 +648,8 @@ async def _persist_refusal(
         assistant_message=assistant_message,
         citations=(),
         model_call=None,
+        query_rewrite_call=query_rewrite_call,
+        retrieval_query=user_message.retrieval_query or user_message.content,
         retrieval=retrieval,
     )
 
@@ -442,12 +704,14 @@ def _successful_model_call(
     completion: LLMCompletion,
     latency_ms: int,
     settings: Settings,
+    purpose: ModelCallPurpose,
 ) -> ModelCallLog:
     return ModelCallLog(
         conversation_id=conversation_id,
         message_id=message_id,
         provider=provider.provider_name,
         model=provider.model_name,
+        purpose=purpose,
         status=ModelCallStatus.SUCCEEDED,
         input_tokens=completion.input_tokens,
         output_tokens=completion.output_tokens,
@@ -456,6 +720,46 @@ def _successful_model_call(
         estimated_cost=_estimate_cost(completion, settings=settings),
         cost_currency=settings.llm_cost_currency,
         provider_request_id=completion.provider_request_id,
+    )
+
+
+def _failed_model_call(
+    *,
+    conversation_id: UUID,
+    message_id: UUID | None,
+    provider: LLMProvider,
+    purpose: ModelCallPurpose,
+    latency_ms: int,
+    settings: Settings,
+    error_code: str,
+    error_message: str,
+    completion: LLMCompletion | None = None,
+) -> ModelCallLog:
+    input_tokens = completion.input_tokens if completion is not None else 0
+    output_tokens = completion.output_tokens if completion is not None else 0
+    total_tokens = completion.total_tokens if completion is not None else 0
+    return ModelCallLog(
+        conversation_id=conversation_id,
+        message_id=message_id,
+        provider=provider.provider_name,
+        model=provider.model_name,
+        purpose=purpose,
+        status=ModelCallStatus.FAILED,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        latency_ms=latency_ms,
+        estimated_cost=(
+            _estimate_cost(completion, settings=settings)
+            if completion is not None
+            else Decimal("0")
+        ),
+        cost_currency=settings.llm_cost_currency,
+        provider_request_id=(
+            completion.provider_request_id if completion is not None else None
+        ),
+        error_code=error_code,
+        error_message=error_message[:1000],
     )
 
 

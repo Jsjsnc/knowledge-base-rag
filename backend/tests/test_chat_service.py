@@ -7,18 +7,26 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
 from app.db.base import Base
-from app.models import KnowledgeBase, ModelCallLog, ModelCallStatus
+from app.models import (
+    KnowledgeBase,
+    Message,
+    MessageRole,
+    ModelCallLog,
+    ModelCallPurpose,
+    ModelCallStatus,
+)
 from app.rag.embeddings import LocalHashEmbeddingProvider
 from app.rag.exceptions import LLMProviderError
-from app.rag.llms import LLMChatMessage, LLMCompletion
+from app.rag.llms import LLMChatMessage, LLMCompletion, LLMStreamChunk
 from app.rag.retrieval import RetrievalMode
 from app.services import chat as chat_service
 from app.services.retrieval import RetrievalPipelineResult, VectorSearchResult
 
 
 class StubLLMProvider:
-    def __init__(self, answer: str) -> None:
+    def __init__(self, answer: str, *, rewrite: str | None = None) -> None:
         self.answer = answer
+        self.rewrite = rewrite
         self.call_count = 0
         self.messages: list[LLMChatMessage] = []
 
@@ -33,12 +41,32 @@ class StubLLMProvider:
     async def complete(self, messages: list[LLMChatMessage]) -> LLMCompletion:
         self.call_count += 1
         self.messages = messages
+        content = (
+            self.rewrite
+            if self.rewrite is not None and "检索查询改写器" in messages[0].content
+            else self.answer
+        )
         return LLMCompletion(
-            content=self.answer,
+            content=content,
             input_tokens=100,
             output_tokens=20,
             total_tokens=120,
             provider_request_id="stub-request",
+        )
+
+    async def stream(self, messages: list[LLMChatMessage]):  # type: ignore[no-untyped-def]
+        self.call_count += 1
+        self.messages = messages
+        for delta in ["报销必须", "提交有效发票 [S1]。"]:
+            yield LLMStreamChunk(delta=delta)
+        yield LLMStreamChunk(
+            completion=LLMCompletion(
+                content="报销必须提交有效发票 [S1]。",
+                input_tokens=100,
+                output_tokens=20,
+                total_tokens=120,
+                provider_request_id="stub-stream-request",
+            )
         )
 
 
@@ -46,6 +74,35 @@ class FailingLLMProvider(StubLLMProvider):
     async def complete(self, messages: list[LLMChatMessage]) -> LLMCompletion:
         self.call_count += 1
         raise LLMProviderError("simulated provider failure")
+
+
+class RewriteFailingLLMProvider(StubLLMProvider):
+    async def complete(self, messages: list[LLMChatMessage]) -> LLMCompletion:
+        if "检索查询改写器" in messages[0].content:
+            self.call_count += 1
+            raise LLMProviderError("simulated rewrite failure")
+        return await super().complete(messages)
+
+
+class FailingStreamLLMProvider(StubLLMProvider):
+    async def stream(self, messages: list[LLMChatMessage]):  # type: ignore[no-untyped-def]
+        self.call_count += 1
+        yield LLMStreamChunk(delta="尚未完成的回答")
+        raise LLMProviderError("simulated stream failure")
+
+
+class InvalidCitationStreamLLMProvider(StubLLMProvider):
+    async def stream(self, messages: list[LLMChatMessage]):  # type: ignore[no-untyped-def]
+        self.call_count += 1
+        yield LLMStreamChunk(delta="没有引用的回答")
+        yield LLMStreamChunk(
+            completion=LLMCompletion(
+                content="没有引用的回答",
+                input_tokens=30,
+                output_tokens=8,
+                total_tokens=38,
+            )
+        )
 
 
 def make_search_result(*, score: float) -> VectorSearchResult:
@@ -108,11 +165,17 @@ async def test_answer_question_persists_valid_citation_and_usage(
     session_factory,  # type: ignore[no-untyped-def]
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+    retrieval_queries: list[str] = []
+
+    async def recording_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        retrieval_queries.append(kwargs["query"])
         return make_retrieval_result(score=0.9)
 
-    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
-    llm = StubLLMProvider("报销必须提交有效发票 [S1]。")
+    monkeypatch.setattr(chat_service, "retrieve", recording_retrieve)
+    llm = StubLLMProvider(
+        "报销必须提交有效发票 [S1]。",
+        rewrite="报销票据要求适用于谁？",
+    )
     async with session_factory() as session:
         knowledge_base = KnowledgeBase(
             name="test",
@@ -156,7 +219,13 @@ async def test_answer_question_persists_valid_citation_and_usage(
     assert result.model_call.estimated_cost == Decimal("0.00032000")
     assert result.model_call.total_tokens == 120
     assert follow_up.conversation.id == result.conversation.id
-    assert llm.call_count == 2
+    assert llm.call_count == 3
+    assert retrieval_queries == ["报销需要什么票据？", "报销票据要求适用于谁？"]
+    assert follow_up.retrieval_query == "报销票据要求适用于谁？"
+    assert follow_up.user_message.content == "这项要求适用于谁？"
+    assert follow_up.user_message.retrieval_query == "报销票据要求适用于谁？"
+    assert follow_up.query_rewrite_call is not None
+    assert follow_up.query_rewrite_call.purpose == ModelCallPurpose.QUERY_REWRITE
     assert [message.role for message in llm.messages] == [
         "system",
         "user",
@@ -164,6 +233,192 @@ async def test_answer_question_persists_valid_citation_and_usage(
         "user",
     ]
     assert len(history) == 4
+
+
+@pytest.mark.asyncio
+async def test_query_rewrite_failure_falls_back_to_original_question(
+    session_factory,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    retrieval_queries: list[str] = []
+
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        retrieval_queries.append(kwargs["query"])
+        return make_retrieval_result(score=0.9)
+
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
+    llm = RewriteFailingLLMProvider("报销必须提交有效发票 [S1]。")
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(
+            name="test-rewrite-fallback",
+            embedding_model="local-hash-v1",
+            embedding_dimension=1024,
+        )
+        session.add(knowledge_base)
+        await session.commit()
+        first = await chat_service.answer_question(
+            session,
+            knowledge_base=knowledge_base,
+            question="报销需要什么票据？",
+            conversation_id=None,
+            top_k=5,
+            embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
+            llm_provider=llm,
+            settings=make_settings(),
+        )
+        follow_up = await chat_service.answer_question(
+            session,
+            knowledge_base=knowledge_base,
+            question="它适用于谁？",
+            conversation_id=first.conversation.id,
+            top_k=5,
+            embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
+            llm_provider=llm,
+            settings=make_settings(),
+        )
+
+    assert retrieval_queries[-1] == "它适用于谁？"
+    assert follow_up.retrieval_query == "它适用于谁？"
+    assert follow_up.assistant_message.is_refusal is False
+    assert follow_up.query_rewrite_call is not None
+    assert follow_up.query_rewrite_call.status == ModelCallStatus.FAILED
+    assert follow_up.query_rewrite_call.error_code == "LLM_PROVIDER_ERROR"
+
+
+@pytest.mark.asyncio
+async def test_stream_persists_only_after_complete_and_emits_citation(
+    session_factory,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.9)
+
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
+    llm = StubLLMProvider("unused")
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(
+            name="test-stream",
+            embedding_model="local-hash-v1",
+            embedding_dimension=1024,
+        )
+        session.add(knowledge_base)
+        await session.commit()
+        events = [
+            event
+            async for event in chat_service.stream_answer_question(
+                session,
+                knowledge_base=knowledge_base,
+                question="报销需要什么票据？",
+                conversation_id=None,
+                top_k=5,
+                embedding_provider=LocalHashEmbeddingProvider(),
+                rerank_provider=None,
+                llm_provider=llm,
+                settings=make_settings(),
+            )
+        ]
+        messages = list((await session.scalars(select(Message))).all())
+
+    assert [event.event for event in events] == [
+        "status",
+        "status",
+        "delta",
+        "delta",
+        "citation",
+        "done",
+    ]
+    assert [message.role for message in messages] == [
+        MessageRole.USER,
+        MessageRole.ASSISTANT,
+    ]
+    done = events[-1].data
+    assert isinstance(done, chat_service.AnswerResult)
+    assert done.model_call is not None
+    assert done.model_call.purpose == ModelCallPurpose.ANSWER_GENERATION
+
+
+@pytest.mark.asyncio
+async def test_stream_failure_does_not_persist_partial_assistant_message(
+    session_factory,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.9)
+
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
+    llm = FailingStreamLLMProvider("unused")
+    emitted_events: list[chat_service.AnswerStreamEvent] = []
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(
+            name="test-stream-failure",
+            embedding_model="local-hash-v1",
+            embedding_dimension=1024,
+        )
+        session.add(knowledge_base)
+        await session.commit()
+        with pytest.raises(LLMProviderError, match="simulated stream failure"):
+            async for event in chat_service.stream_answer_question(
+                session,
+                knowledge_base=knowledge_base,
+                question="报销需要什么票据？",
+                conversation_id=None,
+                top_k=5,
+                embedding_provider=LocalHashEmbeddingProvider(),
+                rerank_provider=None,
+                llm_provider=llm,
+                settings=make_settings(),
+            ):
+                emitted_events.append(event)
+        messages = list((await session.scalars(select(Message))).all())
+        logs = list((await session.scalars(select(ModelCallLog))).all())
+
+    assert any(event.event == "delta" for event in emitted_events)
+    assert [message.role for message in messages] == [MessageRole.USER]
+    assert logs[0].status == ModelCallStatus.FAILED
+    assert logs[0].purpose == ModelCallPurpose.ANSWER_GENERATION
+
+
+@pytest.mark.asyncio
+async def test_stream_invalid_citation_resets_visible_answer_to_refusal(
+    session_factory,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_retrieval_result(score=0.9)
+
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
+    llm = InvalidCitationStreamLLMProvider("unused")
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(
+            name="test-stream-reset",
+            embedding_model="local-hash-v1",
+            embedding_dimension=1024,
+        )
+        session.add(knowledge_base)
+        await session.commit()
+        events = [
+            event
+            async for event in chat_service.stream_answer_question(
+                session,
+                knowledge_base=knowledge_base,
+                question="报销需要什么票据？",
+                conversation_id=None,
+                top_k=5,
+                embedding_provider=LocalHashEmbeddingProvider(),
+                rerank_provider=None,
+                llm_provider=llm,
+                settings=make_settings(),
+            )
+        ]
+
+    assert "answer_reset" in [event.event for event in events]
+    assert "citation" not in [event.event for event in events]
+    done = events[-1].data
+    assert isinstance(done, chat_service.AnswerResult)
+    assert done.assistant_message.is_refusal is True
+    assert done.assistant_message.refusal_reason == "INVALID_MODEL_CITATIONS"
 
 
 @pytest.mark.asyncio
