@@ -323,11 +323,18 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
                 f"/api/v1/knowledge-bases/{knowledge_base_id}/documents"
             )
             assert documents_response.status_code == 200
-            assert documents_response.json()[0]["id"] == payload["document"]["id"]
+            document_item = documents_response.json()[0]
+            assert document_item["id"] == payload["document"]["id"]
+            assert document_item["latest_version"]["id"] == payload["version"]["id"]
+            assert document_item["latest_version"]["parser_name"] == "markdown-utf8"
+            assert document_item["ingestion_job"]["id"] == payload["ingestion_job"]["id"]
+            assert document_item["ingestion_job"]["progress_percent"] == 100
         finally:
             if knowledge_base_id is not None:
                 delete_response = client.delete(f"/api/v1/knowledge-bases/{knowledge_base_id}")
                 assert delete_response.status_code == 204
+                if storage_directory is not None:
+                    assert not storage_directory.exists()
             if storage_directory is not None and storage_directory.is_dir():
                 shutil.rmtree(storage_directory)
 

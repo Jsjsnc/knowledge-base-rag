@@ -1,4 +1,13 @@
-import type { AccessToken, KnowledgeBase, Readiness, User } from '@/types/api'
+import type {
+  AccessToken,
+  DocumentUploadResult,
+  IngestionJob,
+  KnowledgeBase,
+  KnowledgeBaseInput,
+  KnowledgeDocument,
+  Readiness,
+  User,
+} from '@/types/api'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
 export const API_DOCS_URL = import.meta.env.VITE_API_DOCS_URL
@@ -32,9 +41,14 @@ async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T>
     } catch {
       detail = undefined
     }
-    const message = typeof detail === 'string' ? detail : `请求失败（HTTP ${response.status}）`
+    const message = typeof detail === 'string'
+      ? detail
+      : typeof detail === 'object' && detail && 'message' in detail
+        ? String(detail.message)
+        : `请求失败（HTTP ${response.status}）`
     throw new ApiError(message, response.status, detail)
   }
+  if (response.status === 204) return undefined as T
   return await response.json() as T
 }
 
@@ -61,6 +75,87 @@ export function getCurrentUser(token: string): Promise<User> {
 
 export function listKnowledgeBases(token: string): Promise<KnowledgeBase[]> {
   return apiRequest<KnowledgeBase[]>('/knowledge-bases', { token })
+}
+
+export function getKnowledgeBase(token: string, knowledgeBaseId: string): Promise<KnowledgeBase> {
+  return apiRequest<KnowledgeBase>(`/knowledge-bases/${knowledgeBaseId}`, { token })
+}
+
+export function createKnowledgeBase(
+  token: string,
+  input: KnowledgeBaseInput,
+): Promise<KnowledgeBase> {
+  return apiRequest<KnowledgeBase>('/knowledge-bases', {
+    method: 'POST',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateKnowledgeBase(
+  token: string,
+  knowledgeBaseId: string,
+  input: Partial<KnowledgeBaseInput>,
+): Promise<KnowledgeBase> {
+  return apiRequest<KnowledgeBase>(`/knowledge-bases/${knowledgeBaseId}`, {
+    method: 'PATCH',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export function deleteKnowledgeBase(token: string, knowledgeBaseId: string): Promise<void> {
+  return apiRequest<void>(`/knowledge-bases/${knowledgeBaseId}`, {
+    method: 'DELETE',
+    token,
+  })
+}
+
+export function listDocuments(
+  token: string,
+  knowledgeBaseId: string,
+): Promise<KnowledgeDocument[]> {
+  return apiRequest<KnowledgeDocument[]>(`/knowledge-bases/${knowledgeBaseId}/documents`, { token })
+}
+
+export function uploadDocument(
+  token: string,
+  knowledgeBaseId: string,
+  file: File,
+): Promise<DocumentUploadResult> {
+  const body = new FormData()
+  body.set('file', file)
+  return apiRequest<DocumentUploadResult>(`/knowledge-bases/${knowledgeBaseId}/documents`, {
+    method: 'POST',
+    token,
+    body,
+  })
+}
+
+export function ingestWebPage(
+  token: string,
+  knowledgeBaseId: string,
+  url: string,
+): Promise<DocumentUploadResult> {
+  return apiRequest<DocumentUploadResult>(`/knowledge-bases/${knowledgeBaseId}/web-pages`, {
+    method: 'POST',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  })
+}
+
+export function getIngestionJob(token: string, jobId: string): Promise<IngestionJob> {
+  return apiRequest<IngestionJob>(`/ingestion-jobs/${jobId}`, { token })
+}
+
+export function retryIngestionJob(token: string, jobId: string): Promise<IngestionJob> {
+  return apiRequest<IngestionJob>(`/ingestion-jobs/${jobId}/retry`, {
+    method: 'POST',
+    token,
+  })
 }
 
 export function getReadiness(): Promise<Readiness> {

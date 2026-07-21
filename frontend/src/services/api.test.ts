@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { login, register } from './api'
+import { deleteKnowledgeBase, login, register, uploadDocument } from './api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -55,6 +55,46 @@ describe('API client', () => {
     await expect(login('demo_user', 'wrong-password')).rejects.toMatchObject({
       status: 401,
       message: 'Incorrect username or password',
+    })
+  })
+
+  it('uploads documents as multipart data without overriding the content type', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ document: {}, version: {}, ingestion_job: {} }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await uploadDocument('token', 'knowledge-id', new File(['# policy'], 'policy.md'))
+
+    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = options.headers as Headers
+    expect(options.body).toBeInstanceOf(FormData)
+    expect(headers.get('Content-Type')).toBeNull()
+    expect(headers.get('Authorization')).toBe('Bearer token')
+  })
+
+  it('supports successful no-content responses', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+
+    await expect(deleteKnowledgeBase('token', 'knowledge-id')).resolves.toBeUndefined()
+  })
+
+  it('uses the message from a structured backend error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        detail: { message: 'Background ingestion queue is unavailable', job_id: 'job-id' },
+      }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ))
+
+    await expect(deleteKnowledgeBase('token', 'knowledge-id')).rejects.toMatchObject({
+      status: 503,
+      message: 'Background ingestion queue is unavailable',
     })
   })
 })

@@ -39,6 +39,13 @@ class IngestionResult:
     job: IngestionJob
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentSummary:
+    document: Document
+    latest_version: DocumentVersion | None
+    ingestion_job: IngestionJob | None
+
+
 class CacheVersionBumper(Protocol):
     """Small protocol-like base used to avoid coupling ingestion to Redis."""
 
@@ -338,6 +345,62 @@ async def list_documents(
     )
     result = await session.scalars(statement)
     return list(result.all())
+
+
+async def list_document_summaries(
+    session: AsyncSession,
+    *,
+    knowledge_base_id: UUID,
+    document_ids: frozenset[UUID] | None,
+    offset: int,
+    limit: int,
+) -> list[DocumentSummary]:
+    """Load one page of documents with their latest version and ingestion job."""
+
+    documents = await list_documents(
+        session,
+        knowledge_base_id=knowledge_base_id,
+        document_ids=document_ids,
+        offset=offset,
+        limit=limit,
+    )
+    if not documents:
+        return []
+
+    versions_result = await session.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id.in_(document.id for document in documents))
+        .order_by(DocumentVersion.document_id, DocumentVersion.version_number.desc())
+    )
+    latest_versions: dict[UUID, DocumentVersion] = {}
+    for version in versions_result.all():
+        latest_versions.setdefault(version.document_id, version)
+
+    version_ids = [version.id for version in latest_versions.values()]
+    jobs_by_version_id: dict[UUID, IngestionJob] = {}
+    if version_ids:
+        jobs_result = await session.scalars(
+            select(IngestionJob).where(IngestionJob.document_version_id.in_(version_ids))
+        )
+        jobs_by_version_id = {
+            job.document_version_id: job for job in jobs_result.all()
+        }
+
+    summaries: list[DocumentSummary] = []
+    for document in documents:
+        latest_version = latest_versions.get(document.id)
+        summaries.append(
+            DocumentSummary(
+                document=document,
+                latest_version=latest_version,
+                ingestion_job=(
+                    jobs_by_version_id.get(latest_version.id)
+                    if latest_version
+                    else None
+                ),
+            )
+        )
+    return summaries
 
 
 async def get_document(session: AsyncSession, document_id: UUID) -> Document | None:

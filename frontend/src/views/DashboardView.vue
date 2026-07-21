@@ -131,7 +131,12 @@ onMounted(() => void loadWorkspace())
         </div>
 
         <div v-else-if="recentKnowledgeBases.length" class="knowledge-list">
-          <article v-for="(knowledgeBase, index) in recentKnowledgeBases" :key="knowledgeBase.id" class="knowledge-row">
+          <RouterLink
+            v-for="(knowledgeBase, index) in recentKnowledgeBases"
+            :key="knowledgeBase.id"
+            class="knowledge-row"
+            :to="`/knowledge-bases/${knowledgeBase.id}`"
+          >
             <div class="knowledge-row__icon" :class="`knowledge-row__icon--${index + 1}`"><Boxes :size="19" /></div>
             <div class="knowledge-row__main">
               <strong>{{ knowledgeBase.name }}</strong>
@@ -142,7 +147,7 @@ onMounted(() => void loadWorkspace())
               <small>{{ formatDate(knowledgeBase.updated_at) }}</small>
             </div>
             <ChevronRight :size="17" />
-          </article>
+          </RouterLink>
         </div>
 
         <div v-else class="empty-knowledge">

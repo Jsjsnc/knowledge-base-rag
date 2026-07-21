@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import CurrentUser, require_knowledge_base_access
 from app.core.config import get_settings
 from app.db.session import get_db_session
+from app.ingestion.storage import FileStorage
 from app.models.access import KnowledgeBaseRole
 from app.models.knowledge_base import KnowledgeBase
 from app.schemas.knowledge_base import (
@@ -20,6 +22,7 @@ from app.services import knowledge_base as knowledge_base_service
 
 router = APIRouter(prefix="/knowledge-bases")
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -126,6 +129,15 @@ async def delete_knowledge_base(
         roles={KnowledgeBaseRole.OWNER},
     )
     await knowledge_base_service.delete_knowledge_base(session, access.knowledge_base)
+    settings = get_settings()
+    storage = FileStorage(settings.storage_root, settings.max_upload_size_mb)
+    try:
+        storage.remove_knowledge_base(knowledge_base_id)
+    except OSError:
+        logger.exception(
+            "Failed to remove knowledge base storage directory",
+            extra={"knowledge_base_id": str(knowledge_base_id)},
+        )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -1,5 +1,6 @@
 import hashlib
 import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import UUID
@@ -102,6 +103,16 @@ class FileStorage:
     def remove(self, relative_path: str) -> None:
         target = self._resolve_relative(Path(relative_path))
         target.unlink(missing_ok=True)
+
+    def remove_knowledge_base(self, knowledge_base_id: UUID) -> None:
+        """Remove one knowledge base directory without escaping the storage root."""
+
+        target = self._resolve_relative(Path(str(knowledge_base_id)))
+        if not target.exists():
+            return
+        if not target.is_dir():
+            raise InvalidFileContentError("Knowledge base storage path is not a directory")
+        shutil.rmtree(target)
 
     def resolve(self, relative_path: str) -> Path:
         """Resolve a stored relative path without allowing it to escape the root."""

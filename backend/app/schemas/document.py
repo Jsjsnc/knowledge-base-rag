@@ -56,6 +56,11 @@ class IngestionJobRead(BaseModel):
     updated_at: datetime
 
 
+class DocumentListItemRead(DocumentRead):
+    latest_version: DocumentVersionRead | None
+    ingestion_job: IngestionJobRead | None
+
+
 class DocumentUploadResponse(BaseModel):
     document: DocumentRead
     version: DocumentVersionRead

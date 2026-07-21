@@ -24,8 +24,14 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'knowledge-bases',
         name: 'knowledge-bases',
-        component: () => import('@/views/ComingSoonView.vue'),
+        component: () => import('@/views/KnowledgeBasesView.vue'),
         meta: { title: '知识库管理', eyebrow: 'Knowledge' },
+      },
+      {
+        path: 'knowledge-bases/:knowledgeBaseId',
+        name: 'knowledge-base-detail',
+        component: () => import('@/views/KnowledgeBaseDetailView.vue'),
+        meta: { title: '知识库详情', eyebrow: 'Knowledge / Detail' },
       },
       {
         path: 'retrieval',

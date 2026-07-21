@@ -134,6 +134,22 @@ async def test_storage_uses_generated_path_and_hash(tmp_path: Path) -> None:
     assert ".." not in stored.relative_path
 
 
+def test_storage_removes_only_selected_knowledge_base_directory(tmp_path: Path) -> None:
+    selected_id = uuid4()
+    retained_id = uuid4()
+    selected_file = tmp_path / str(selected_id) / "document" / "v1" / "source.md"
+    retained_file = tmp_path / str(retained_id) / "document" / "v1" / "source.md"
+    selected_file.parent.mkdir(parents=True)
+    retained_file.parent.mkdir(parents=True)
+    selected_file.write_text("selected", encoding="utf-8")
+    retained_file.write_text("retained", encoding="utf-8")
+
+    FileStorage(tmp_path, max_size_mb=1).remove_knowledge_base(selected_id)
+
+    assert not (tmp_path / str(selected_id)).exists()
+    assert retained_file.read_text(encoding="utf-8") == "retained"
+
+
 @pytest.mark.asyncio
 async def test_storage_rejects_unsupported_extension(tmp_path: Path) -> None:
     upload = UploadFile(file=BytesIO(b"data"), filename="policy.exe")

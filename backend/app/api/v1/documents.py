@@ -34,11 +34,11 @@ from app.ingestion.exceptions import (
 from app.ingestion.storage import FileStorage
 from app.ingestion.web import create_web_page_fetcher
 from app.models.access import KnowledgeBaseRole
-from app.models.document import Document
 from app.rag.embeddings import create_embedding_provider
 from app.schemas.document import (
     DocumentContentResponse,
     DocumentDetailResponse,
+    DocumentListItemRead,
     DocumentRead,
     DocumentUploadResponse,
     DocumentVersionRead,
@@ -224,7 +224,7 @@ async def ingest_web_page(
 
 @router.get(
     "/knowledge-bases/{knowledge_base_id}/documents",
-    response_model=list[DocumentRead],
+    response_model=list[DocumentListItemRead],
     summary="查询知识库文档列表",
 )
 async def list_documents(
@@ -233,19 +233,35 @@ async def list_documents(
     current_user: CurrentUser,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> list[Document]:
+) -> list[DocumentListItemRead]:
     access = await require_knowledge_base_access(
         session,
         knowledge_base_id=knowledge_base_id,
         user=current_user,
     )
-    return await document_service.list_documents(
+    summaries = await document_service.list_document_summaries(
         session,
         knowledge_base_id=knowledge_base_id,
         document_ids=access.allowed_document_ids,
         offset=offset,
         limit=limit,
     )
+    return [
+        DocumentListItemRead(
+            **DocumentRead.model_validate(summary.document).model_dump(),
+            latest_version=(
+                DocumentVersionRead.model_validate(summary.latest_version)
+                if summary.latest_version
+                else None
+            ),
+            ingestion_job=(
+                IngestionJobRead.model_validate(summary.ingestion_job)
+                if summary.ingestion_job
+                else None
+            ),
+        )
+        for summary in summaries
+    ]
 
 
 @router.get(
