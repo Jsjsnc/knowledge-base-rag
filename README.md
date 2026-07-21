@@ -2,10 +2,10 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M5认证与权限管理已完成。系统使用Argon2密码哈希和HS256 JWT；知识库支持
-> OWNER、EDITOR、VIEWER三级角色，受限文档支持显式用户授权。权限条件已下沉到向量和关键词
-> 检索SQL，会话按用户隔离，Redis检索缓存按用户分区并在权限变化后失效。5题PILOT只用于验证
-> 链路和暴露问题，不作为正式评测或简历指标。
+> 当前状态：M6.1前端骨架与认证已完成。Vue工作台已接入注册、登录、JWT会话恢复、路由守卫、
+> 服务就绪状态和真实知识库列表，并完成桌面端与移动端响应式验收。后端已具备多格式摄取、
+> 混合检索、Rerank、流式问答、评测和三级权限。5题PILOT只用于验证链路和暴露问题，
+> 不作为正式评测或简历指标。
 
 ## 项目目标
 
@@ -132,7 +132,30 @@ $env:EVALUATION_API_TOKEN = $login.access_token
 `PENDING`，前端应轮询`GET /api/v1/ingestion-jobs/{id}`，直到`COMPLETED`或`FAILED`。
 本地调试或自动化测试可以临时设置`INGESTION_ASYNC_ENABLED=false`，在请求内同步完成处理。
 
-### 4. 运行真实数据库集成测试
+### 4. 启动前端
+
+在另一个VS Code终端中运行：
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+前端默认访问<http://127.0.0.1:5173>，通过Vite代理调用`/api/v1`。登录页支持注册和登录，
+登录成功后Token只保存在浏览器本地存储中，不保存密码。前端视觉与交互约定见
+[前端设计说明](docs/frontend-design.md)。
+
+前端质量检查：
+
+```powershell
+npm run type-check
+npm test
+npm run build
+```
+
+### 5. 运行真实数据库集成测试
 
 默认测试不会依赖正在运行的PostgreSQL。需要验证完整知识库CRUD链路时运行：
 
