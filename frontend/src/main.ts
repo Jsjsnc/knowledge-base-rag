@@ -6,14 +6,16 @@ import { createAppRouter } from './router'
 import { useAuthStore } from './stores/auth'
 import './styles/main.css'
 
-const app = createApp(App)
-const pinia = createPinia()
-const router = createAppRouter()
+async function bootstrap(): Promise<void> {
+  const app = createApp(App)
+  const pinia = createPinia()
 
-app.use(pinia)
-app.use(router)
+  app.use(pinia)
+  await useAuthStore(pinia).initialize()
 
-await useAuthStore(pinia).initialize()
-await router.isReady()
+  const router = createAppRouter()
+  app.use(router)
+  app.mount('#app')
+}
 
-app.mount('#app')
+void bootstrap()

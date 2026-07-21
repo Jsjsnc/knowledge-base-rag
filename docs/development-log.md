@@ -1226,3 +1226,69 @@
 - 扩展Docker Compose为应用全栈一键启动，增加健康检查、启动依赖和持久化目录说明。
 - 完成全栈容器验收后补充演示截图、演示视频脚本和公开展示检查清单。
 - 继续保留百炼付费评测显式确认门禁，本阶段不运行新的模型评测。
+
+## 2026-07-21：M6.6 生产展示部署
+
+### 本板块目标
+
+- 把本地分别启动的FastAPI、Celery和Vue开发服务收敛为可公开复现的一键Docker Compose部署。
+- 通过Nginx提供同源产品入口、API代理、SSE长连接和Vue Router深链接回退。
+- 使用迁移门禁、健康检查、非root用户和命名卷，形成能够在面试中解释的最小生产化方案。
+
+### 已完成
+
+- 重构后端生产镜像，包含应用与Alembic迁移文件，FastAPI和Celery均以`app`非root用户运行。
+- 新增Vue多阶段镜像：Node 22阶段执行`npm ci`与生产构建，最终只把静态产物放入Nginx镜像。
+- 新增Nginx同源网关：代理`/api/`、`/docs`、`/redoc`和`/openapi.json`，为SSE关闭缓冲并设置
+  120秒超时，限制请求体25 MB，未知前端路由回退到`index.html`。
+- Compose扩展为`postgres/redis/migrate/api/worker/frontend`六个服务；迁移成功后才允许API与Worker启动，
+  前端等待API健康后启动。
+- PostgreSQL、Redis、API、Worker和前端均加入健康检查；PostgreSQL与Redis只绑定本机回环地址，
+  API不直接映射宿主机端口，浏览器统一通过`${FRONTEND_PORT:-8080}`进入。
+- PostgreSQL、Redis与上传文件使用三个命名卷；API只读挂载已提交评测产物，API与Worker共享上传卷。
+- 新增根目录与前端`.dockerignore`，排除Git、`.env`、虚拟环境、测试、`node_modules`和构建产物。
+- 新增独立部署文档，覆盖真实模型/离线Provider配置、启动、更新、日志、数据卷、安全边界和网络排错。
+
+### 构建与运行验收
+
+- Docker Compose配置校验通过，能够解析全部六个服务。
+- 首次并发构建因本机访问Docker Hub出现TLS握手超时；随后从AWS Public ECR的Docker Official Images
+  镜像取得相同Python、Node和Nginx基础镜像，本地按标准标签使用`--pull=false`完成构建。仓库没有写入
+  第三方基础镜像地址。
+- 后端镜像实际大小457 MB，前端Nginx镜像74.2 MB；前端构建报告0个npm漏洞。
+- `docker compose up -d --no-build`成功；`migrate`以退出码0完成，API、PostgreSQL、Redis和前端均为
+  `healthy`，Celery连接Redis后报告`ready`，手动`inspect ping`返回1个节点`pong`。
+- 容器内`api`与`worker`均为`uid=999(app) gid=999(app)`，没有以root运行应用进程。
+- Nginx入口`/`、`/evaluations`深链接和`/docs`均返回HTTP 200；同源就绪检查返回数据库与Redis为`ok`。
+- 通过Nginx完成临时账号注册、登录和JWT鉴权，并成功读取50题正式检索评测及回答PILOT标记；账号已删除。
+
+### 生产构建问题与修复
+
+- 第一次容器版浏览器验收出现空白页：HTML、CSS和所有JavaScript分包均为HTTP 200，页面标题已更新，
+  但`#app`没有挂载且没有API请求。
+- 根因是入口模块顶层等待`router.isReady()`，而懒加载登录页分包又反向导入入口包中的Vue运行时代码，
+  在Vite生产分包后形成循环等待；Vite开发服务器模块结构不同，因此此前验收没有暴露。
+- 调整启动顺序：先安装Pinia并等待认证恢复，再安装Router和挂载应用，同时不使用顶层`await`阻塞入口模块
+  求值。重新构建后登录页立即挂载，注册和首屏导航恢复正常。
+
+### 自动化与浏览器验证
+
+- 修复后前端`npm run type-check`通过；Vitest：`13 passed`；生产构建通过。
+- 生产主入口gzip为49.48 KB，效果评测独立路由包gzip为5.83 KB。
+- 容器版真实浏览器完成注册、自动登录、首页加载和效果评测页读取，系统连接显示正常且控制台无错误。
+- 桌面端确认高级评测首屏与真实指标正常；390×844移动端无横向溢出，指标卡与图表按预期重排。
+- 本阶段没有上传文档或触发LLM、Embedding和Rerank调用，没有新增百炼费用。
+
+### 当前边界
+
+- 当前Nginx只提供HTTP，适合本地和面试演示；公网部署还需外部HTTPS终止、域名、安全头和日志轮转。
+- API使用单个Uvicorn进程，Worker使用`solo`池，优先保证MVP可解释和Windows Docker Desktop一致性；
+  在没有并发压测数据前不预先增加进程和分布式复杂度。
+- Python依赖采用版本区间而非锁文件，镜像可构建但跨时间的字节级复现仍不足；后续发布版本可增加锁定方案。
+- 基础镜像和Python依赖首次构建需要外网；网络受限环境应配置可信镜像源并保留供应链来源说明。
+
+### 下一步
+
+- M6.7完成求职展示交付：演示数据初始化、关键页面截图、3至5分钟演示视频脚本和公开仓库检查清单。
+- 补充系统架构图与RAG流程图的最终版，并在README首屏组织“业务价值—架构—真实指标—快速启动”。
+- 继续不自动运行50题正式回答评测；是否补齐该指标由用户根据预算和简历时间决定。

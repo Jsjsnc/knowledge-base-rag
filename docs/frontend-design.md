@@ -97,7 +97,8 @@ Knowledge Base RAG前端不是通用管理后台模板，而是面向企业知�
 - `VITE_API_BASE_URL`：业务API前缀，本地默认通过Vite代理访问`/api/v1`。
 - `VITE_API_DOCS_URL`：Swagger地址，本地指向FastAPI的`http://127.0.0.1:8000/docs`。
 
-这些变量不包含密钥。生产环境应将API和Swagger地址改为Nginx暴露的同源路径。
+这些变量不包含密钥。生产镜像使用默认同源路径，Nginx已经代理`/api`、`/docs`、`/redoc`和
+`/openapi.json`，不需要在浏览器构建产物中写入后端主机名。
 
 ## 后续扩展原则
 
