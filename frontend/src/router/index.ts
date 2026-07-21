@@ -36,7 +36,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'retrieval',
         name: 'retrieval',
-        component: () => import('@/views/ComingSoonView.vue'),
+        component: () => import('@/views/RetrievalLabView.vue'),
         meta: { title: '检索实验室', eyebrow: 'Retrieval Lab' },
       },
       {

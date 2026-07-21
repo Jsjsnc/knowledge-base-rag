@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { deleteKnowledgeBase, login, register, uploadDocument } from './api'
+import { deleteKnowledgeBase, login, register, searchKnowledgeBase, uploadDocument } from './api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -95,6 +95,30 @@ describe('API client', () => {
     await expect(deleteKnowledgeBase('token', 'knowledge-id')).rejects.toMatchObject({
       status: 503,
       message: 'Background ingestion queue is unavailable',
+    })
+  })
+
+  it('sends explicit retrieval mode and top-k parameters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ mode: 'hybrid_rerank', results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await searchKnowledgeBase('token', 'knowledge-id', {
+      query: '差旅住宿标准',
+      mode: 'hybrid_rerank',
+      top_k: 8,
+    })
+
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/knowledge-bases/knowledge-id/search')
+    expect(JSON.parse(String(options.body))).toEqual({
+      query: '差旅住宿标准',
+      mode: 'hybrid_rerank',
+      top_k: 8,
     })
   })
 })

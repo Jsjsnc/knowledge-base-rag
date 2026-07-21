@@ -20,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Trash2,
   UploadCloud,
@@ -313,6 +314,7 @@ onUnmounted(() => {
           <div><span><Layers3 :size="14" />{{ knowledgeBase.embedding_model || '等待首份文档建立索引' }}</span><span v-if="knowledgeBase.embedding_dimension">{{ knowledgeBase.embedding_dimension }} DIM</span></div>
         </div>
         <div class="detail-hero__actions">
+          <button class="button button--ghost" type="button" @click="router.push({ path: '/retrieval', query: { knowledgeBaseId } })"><Search :size="16" />检索验证</button>
           <button class="button button--ghost" type="button" @click="openEditor"><Edit3 :size="16" />编辑信息</button>
           <button class="button button--primary" type="button" @click="openImport()"><Plus :size="17" />添加资料</button>
           <button class="icon-button detail-more" type="button" aria-label="删除知识库" @click="deleteOpen = true"><MoreHorizontal :size="19" /></button>

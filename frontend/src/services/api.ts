@@ -6,6 +6,8 @@ import type {
   KnowledgeBaseInput,
   KnowledgeDocument,
   Readiness,
+  RetrievalSearchInput,
+  RetrievalSearchResponse,
   User,
 } from '@/types/api'
 
@@ -155,6 +157,19 @@ export function retryIngestionJob(token: string, jobId: string): Promise<Ingesti
   return apiRequest<IngestionJob>(`/ingestion-jobs/${jobId}/retry`, {
     method: 'POST',
     token,
+  })
+}
+
+export function searchKnowledgeBase(
+  token: string,
+  knowledgeBaseId: string,
+  input: RetrievalSearchInput,
+): Promise<RetrievalSearchResponse> {
+  return apiRequest<RetrievalSearchResponse>(`/knowledge-bases/${knowledgeBaseId}/search`, {
+    method: 'POST',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
   })
 }
 

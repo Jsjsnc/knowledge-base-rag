@@ -83,6 +83,49 @@ export interface DocumentUploadResult {
   ingestion_job: IngestionJob
 }
 
+export type RetrievalMode = 'vector' | 'keyword' | 'hybrid' | 'hybrid_rerank'
+
+export interface RetrievalSearchInput {
+  query: string
+  mode: RetrievalMode
+  top_k: number
+}
+
+export interface RetrievalHit {
+  chunk_id: string
+  document_id: string
+  document_version_id: string
+  document_name: string
+  score: number
+  content: string
+  start_char: number
+  end_char: number
+  page_start: number | null
+  page_end: number | null
+  heading_path: string[] | null
+  vector_score: number | null
+  keyword_score: number | null
+  fusion_score: number | null
+  rerank_score: number | null
+  vector_rank: number | null
+  keyword_rank: number | null
+}
+
+export interface RetrievalSearchResponse {
+  query: string
+  mode: RetrievalMode
+  embedding_model: string | null
+  vector_candidate_count: number
+  keyword_candidate_count: number
+  rerank_provider: string | null
+  rerank_model: string | null
+  rerank_total_tokens: number
+  rerank_latency_ms: number | null
+  rerank_request_id: string | null
+  cache_hit: boolean
+  results: RetrievalHit[]
+}
+
 export interface Readiness {
   status: 'ready' | 'not_ready'
   checks: {
