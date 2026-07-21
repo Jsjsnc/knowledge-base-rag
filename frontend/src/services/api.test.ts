@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { deleteKnowledgeBase, login, register, searchKnowledgeBase, uploadDocument } from './api'
+import {
+  ChatStreamError,
+  deleteKnowledgeBase,
+  listConversations,
+  login,
+  register,
+  searchKnowledgeBase,
+  streamChat,
+  uploadDocument,
+} from './api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -120,5 +129,93 @@ describe('API client', () => {
       mode: 'hybrid_rerank',
       top_k: 8,
     })
+  })
+
+  it('parses named SSE chat events split across response chunks', async () => {
+    const encoder = new TextEncoder()
+    const donePayload = {
+      conversation_id: 'conversation-id',
+      user_message_id: 'user-message-id',
+      assistant_message_id: 'assistant-message-id',
+      answer: '住宿上限为600元 [S1]。',
+      raw_model_answer: null,
+      citation_alignment_applied: false,
+      retrieval_query: '住宿标准',
+      refused: false,
+      refusal_reason: null,
+      retrieval_mode: 'hybrid',
+      rerank_provider: null,
+      rerank_model: null,
+      rerank_total_tokens: 0,
+      rerank_latency_ms: null,
+      citations: [],
+      query_rewrite_call: null,
+      model_call: null,
+    }
+    const payload = [
+      'event: status\ndata: {"phase":"generating","conversation_id":"conversation-id"}\n\n',
+      'event: delta\ndata: {"text":"住宿上限为"}\n\n',
+      'event: delta\ndata: {"text":"600元 [S1]。"}\n\n',
+      `event: done\ndata: ${JSON.stringify(donePayload)}\n\n`,
+    ].join('')
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload.slice(0, 47)))
+        controller.enqueue(encoder.encode(payload.slice(47, 121)))
+        controller.enqueue(encoder.encode(payload.slice(121)))
+        controller.close()
+      },
+    })
+    const fetchMock = vi.fn().mockResolvedValue(new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const events: string[] = []
+
+    const response = await streamChat(
+      'token',
+      'knowledge-id',
+      { question: '住宿标准？', conversation_id: null, top_k: 5 },
+      (event) => events.push(event.event),
+    )
+
+    expect(events).toEqual(['status', 'delta', 'delta', 'done'])
+    expect(response).toEqual(donePayload)
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/knowledge-bases/knowledge-id/chat/stream')
+    expect((options.headers as Record<string, string>).Accept).toBe('text/event-stream')
+  })
+
+  it('turns a structured SSE error into a retry-aware exception', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      'event: error\ndata: {"code":"LLM_PROVIDER_ERROR","message":"模型暂时不可用","retryable":true}\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    )))
+
+    await expect(streamChat(
+      'token',
+      'knowledge-id',
+      { question: '住宿标准？', conversation_id: null, top_k: 5 },
+      () => undefined,
+    )).rejects.toEqual(expect.objectContaining<Partial<ChatStreamError>>({
+      code: 'LLM_PROVIDER_ERROR',
+      retryable: true,
+      message: '模型暂时不可用',
+    }))
+  })
+
+  it('loads conversations for the selected knowledge base', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('[]', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await listConversations('token', 'knowledge-id')
+
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/knowledge-bases/knowledge-id/conversations')
+    expect((options.headers as Headers).get('Authorization')).toBe('Bearer token')
   })
 })

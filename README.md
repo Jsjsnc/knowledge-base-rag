@@ -2,10 +2,10 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M6.3可解释检索实验室已完成。Vue工作台已经覆盖知识库与文档摄取，并可使用同一问题
-> 对比向量、关键词、混合和Rerank四种检索策略，查看候选数量、缓存命中、模型、各阶段分数、
-> 排名与原文位置。桌面端和移动端均已通过真实本地链路验收。5题PILOT及页面单次耗时只用于
-> 验证链路和暴露问题，不作为正式评测或简历指标。
+> 当前状态：M6.4可信问答工作台已完成。Vue工作台已覆盖文档摄取、可解释检索和带引用问答，
+> 支持SSE流式输出、会话恢复与删除、查询改写、拒答、引用原文展开和模型调用审计。桌面端与
+> 移动端均已通过真实本地链路验收。5题PILOT、`local_demo`输出及页面单次耗时只用于验证链路
+> 和暴露问题，不作为正式评测或简历指标。
 
 ## 项目目标
 
@@ -47,7 +47,9 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - `POST /api/v1/knowledge-bases/{id}/search`：执行向量、关键词、混合或Rerank检索
 - `POST /api/v1/knowledge-bases/{id}/chat`：生成带来源引用的RAG回答
 - `POST /api/v1/knowledge-bases/{id}/chat/stream`：以SSE事件流生成回答、引用和完成信息
+- `GET /api/v1/knowledge-bases/{id}/conversations`：查询当前账号在知识库中的会话
 - `GET /api/v1/conversations/{id}/messages`：查询会话消息、引用和模型调用记录
+- `DELETE /api/v1/conversations/{id}`：删除当前账号的会话
 - `GET /api/v1/knowledge-bases/{id}/members`：查询知识库成员
 - `PUT /api/v1/knowledge-bases/{id}/members`：添加成员或修改角色
 - `DELETE /api/v1/knowledge-bases/{id}/members/{user_id}`：移除成员
@@ -66,9 +68,11 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - 检索知识库、问题、Top K及`vector/keyword/hybrid/hybrid_rerank`策略选择。
 - 最近四次实验对比、客户端总耗时、候选数量、Redis命中和Embedding/Rerank模型展示。
 - Vector、Keyword、RRF与Rerank分数及排名、标题路径、页码或字符区间和原文证据展示。
+- SSE流式问答、知识库与Top K选择、会话列表/恢复/删除和多轮继续提问。
+- 拒答原因、引用原文展开、检索问题、检索模式、模型耗时与Token审计信息展示。
 - 后端就绪状态、加载/空数据/失败状态及桌面与移动端响应式布局。
 
-流式问答和效果评测页面将在M6.4至M6.5逐步接入，当前对应导航入口仍为阶段占位页。
+效果评测页面将在M6.5接入，当前对应导航入口仍为阶段占位页。
 
 ## 本地开发
 
@@ -333,6 +337,8 @@ RETRIEVAL_MODE=hybrid
 
 百炼OpenAI兼容配置示例已写入`.env.example`。真实模型首次验收必须新建知识库并重新上传
 示例文档；使用`local_hash`创建的旧索引不能直接切换到`text-embedding-v4`查询。
+本地UI与自动化验收可显式设置`LLM_PROVIDER=local_demo`，该Provider只从已检索文本中确定性抽取
+带引用句子，不访问外网，也不具备真实语义推理能力，禁止用于回答质量或简历指标。
 详细设计、SSE事件协议、拒答原因和验收步骤见
 [带引用的RAG回答设计](docs/rag-answering.md)。
 

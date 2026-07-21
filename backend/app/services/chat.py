@@ -67,6 +67,12 @@ class ConversationMessageResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ConversationSummaryResult:
+    conversation: Conversation
+    message_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerStreamEvent:
     event: str
     data: object
@@ -177,6 +183,7 @@ async def stream_answer_question(
         "status",
         {
             "phase": "generating",
+            "conversation_id": prepared.conversation.id,
             "retrieval_query": prepared.retrieval_query,
             "retrieved_count": len(prepared.context),
         },
@@ -450,6 +457,38 @@ async def get_conversation(
             )
         ),
     )
+
+
+async def list_conversations(
+    session: AsyncSession,
+    *,
+    knowledge_base_id: UUID,
+    user_id: UUID,
+    limit: int = 100,
+) -> list[ConversationSummaryResult]:
+    rows = await session.execute(
+        select(Conversation, func.count(Message.id))
+        .outerjoin(Message, Message.conversation_id == Conversation.id)
+        .where(
+            Conversation.knowledge_base_id == knowledge_base_id,
+            Conversation.user_id == user_id,
+        )
+        .group_by(Conversation.id)
+        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+        .limit(limit)
+    )
+    return [
+        ConversationSummaryResult(conversation=conversation, message_count=int(message_count))
+        for conversation, message_count in rows.all()
+    ]
+
+
+async def delete_conversation(
+    session: AsyncSession,
+    conversation: Conversation,
+) -> None:
+    await session.delete(conversation)
+    await session.commit()
 
 
 async def list_conversation_messages(

@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -7,6 +8,7 @@ import httpx
 
 from app.core.config import Settings
 from app.rag.exceptions import LLMProviderError
+from app.rag.keyword import tokenize_for_keyword_search
 
 LLMRole = Literal["system", "user", "assistant"]
 
@@ -210,6 +212,113 @@ class OpenAICompatibleLLMProvider:
         }
 
 
+class LocalDemoLLMProvider:
+    """Deterministic extractive provider for offline UI and integration checks.
+
+    It is intentionally not a semantic model and must never be used for quality metrics.
+    """
+
+    source_pattern = re.compile(
+        r"\[S(?P<index>\d+)\][^\n]*\n(?P<content>.*?)\n<END SOURCE S(?P=index)>",
+        re.DOTALL,
+    )
+    sentence_pattern = re.compile(r"(?<=[。！？!?；;\n])")
+
+    @property
+    def provider_name(self) -> str:
+        return "local_demo"
+
+    @property
+    def model_name(self) -> str:
+        return "local-demo-v1"
+
+    async def complete(self, messages: list[LLMChatMessage]) -> LLMCompletion:
+        content = self._generate(messages)
+        return self._completion(messages, content)
+
+    async def stream(
+        self,
+        messages: list[LLMChatMessage],
+    ) -> AsyncIterator[LLMStreamChunk]:
+        content = self._generate(messages)
+        for start in range(0, len(content), 12):
+            yield LLMStreamChunk(delta=content[start : start + 12])
+        yield LLMStreamChunk(completion=self._completion(messages, content))
+
+    def _generate(self, messages: list[LLMChatMessage]) -> str:
+        if not messages:
+            raise LLMProviderError("Local demo provider requires at least one message")
+        if "检索查询改写器" in messages[0].content:
+            return messages[-1].content.rsplit("当前问题：", 1)[-1].strip()
+
+        prompt = messages[-1].content
+        question = prompt.rsplit("当前问题：", 1)[-1].strip()
+        sources = [
+            (int(match.group("index")), match.group("content").strip())
+            for match in self.source_pattern.finditer(prompt)
+        ]
+        if not sources:
+            return "INSUFFICIENT_EVIDENCE"
+
+        question_tokens = set(self._tokens(question))
+        question_numbers = {token for token in question_tokens if token.isdigit()}
+        candidates: list[tuple[float, int, int, int, str]] = []
+        for source_index, source_content in sources:
+            for raw_sentence in self.sentence_pattern.split(source_content):
+                raw_sentence = raw_sentence.strip()
+                if not raw_sentence or raw_sentence.startswith(("#", ">")):
+                    continue
+                sentence = raw_sentence.strip(" -*\t\r\n")
+                if len(sentence) < 4:
+                    continue
+                sentence_tokens = set(self._tokens(sentence))
+                overlap = len(question_tokens & sentence_tokens)
+                number_overlap = len(question_numbers & sentence_tokens)
+                weighted_overlap = overlap + number_overlap * 5
+                coverage = weighted_overlap / max(1, len(question_tokens))
+                candidates.append(
+                    (
+                        coverage,
+                        number_overlap,
+                        overlap,
+                        -len(sentence),
+                        f"{sentence} [S{source_index}]",
+                    )
+                )
+
+        if not candidates:
+            source_index, content = sources[0]
+            excerpt = content[:180].strip()
+            return f"{excerpt} [S{source_index}]" if excerpt else "INSUFFICIENT_EVIDENCE"
+        return max(candidates, key=lambda item: item[:4])[4]
+
+    def _completion(
+        self,
+        messages: list[LLMChatMessage],
+        content: str,
+    ) -> LLMCompletion:
+        input_tokens = sum(
+            max(1, len(self._tokens(message.content))) for message in messages
+        )
+        output_tokens = max(1, len(self._tokens(content)))
+        return LLMCompletion(
+            content=content,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=input_tokens + output_tokens,
+            provider_request_id=None,
+        )
+
+    @staticmethod
+    def _tokens(text: str) -> list[str]:
+        normalized = (
+            text.replace("两万元", "20000元")
+            .replace("2万元", "20000元")
+            .replace("两万", "20000")
+        )
+        return tokenize_for_keyword_search(normalized)
+
+
 def create_llm_provider(settings: Settings) -> LLMProvider:
     if settings.llm_provider == "openai_compatible":
         return OpenAICompatibleLLMProvider(
@@ -219,4 +328,6 @@ def create_llm_provider(settings: Settings) -> LLMProvider:
             timeout_seconds=settings.llm_timeout_seconds,
             temperature=settings.llm_temperature,
         )
+    if settings.llm_provider == "local_demo":
+        return LocalDemoLLMProvider()
     raise LLMProviderError(f"Unsupported LLM provider: {settings.llm_provider}")

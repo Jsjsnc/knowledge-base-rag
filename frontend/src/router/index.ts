@@ -42,7 +42,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'assistant',
         name: 'assistant',
-        component: () => import('@/views/ComingSoonView.vue'),
+        component: () => import('@/views/AssistantView.vue'),
         meta: { title: '智能问答', eyebrow: 'AI Assistant' },
       },
       {

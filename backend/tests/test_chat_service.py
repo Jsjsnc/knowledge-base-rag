@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import Settings
 from app.db.base import Base
 from app.models import (
+    Conversation,
     KnowledgeBase,
     Message,
     MessageRole,
@@ -201,6 +202,66 @@ def make_settings() -> Settings:
         llm_output_cost_per_million_tokens=Decimal("6"),
         llm_cost_currency="CNY",
     )
+
+
+@pytest.mark.asyncio
+async def test_list_and_delete_conversations_are_scoped_to_user_and_knowledge_base(
+    session_factory,  # type: ignore[no-untyped-def]
+) -> None:
+    owner_id = uuid4()
+    other_user_id = uuid4()
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(name="conversation-list")
+        other_knowledge_base = KnowledgeBase(name="conversation-list-other")
+        session.add_all([knowledge_base, other_knowledge_base])
+        await session.flush()
+        owned = Conversation(
+            knowledge_base_id=knowledge_base.id,
+            user_id=owner_id,
+            title="报销票据要求",
+        )
+        other_user = Conversation(
+            knowledge_base_id=knowledge_base.id,
+            user_id=other_user_id,
+            title="其他用户会话",
+        )
+        other_knowledge = Conversation(
+            knowledge_base_id=other_knowledge_base.id,
+            user_id=owner_id,
+            title="其他知识库会话",
+        )
+        session.add_all([owned, other_user, other_knowledge])
+        await session.flush()
+        session.add_all(
+            [
+                Message(
+                    conversation_id=owned.id,
+                    role=MessageRole.USER,
+                    turn_index=1,
+                    content="报销需要什么？",
+                ),
+                Message(
+                    conversation_id=owned.id,
+                    role=MessageRole.ASSISTANT,
+                    turn_index=1,
+                    content="需要发票。",
+                ),
+            ]
+        )
+        await session.commit()
+
+        summaries = await chat_service.list_conversations(
+            session,
+            knowledge_base_id=knowledge_base.id,
+            user_id=owner_id,
+        )
+        await chat_service.delete_conversation(session, owned)
+        deleted = await chat_service.get_conversation(session, owned.id, user_id=owner_id)
+
+    assert len(summaries) == 1
+    assert summaries[0].conversation.id == owned.id
+    assert summaries[0].message_count == 2
+    assert deleted is None
 
 
 @pytest.mark.asyncio
@@ -420,6 +481,9 @@ async def test_stream_persists_only_after_complete_and_emits_citation(
     ]
     done = events[-1].data
     assert isinstance(done, chat_service.AnswerResult)
+    generating_status = events[1].data
+    assert isinstance(generating_status, dict)
+    assert generating_status["conversation_id"] == done.conversation.id
     assert done.model_call is not None
     assert done.model_call.purpose == ModelCallPurpose.ANSWER_GENERATION
 

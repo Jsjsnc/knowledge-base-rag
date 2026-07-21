@@ -32,12 +32,46 @@ from app.schemas.chat import (
     CitationRead,
     ConversationMessageRead,
     ConversationMessagesResponse,
+    ConversationSummaryRead,
     ModelCallRead,
 )
 from app.services import chat as chat_service
 
 router = APIRouter()
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
+
+
+@router.get(
+    "/knowledge-bases/{knowledge_base_id}/conversations",
+    response_model=list[ConversationSummaryRead],
+    summary="查询当前用户在知识库中的会话",
+)
+async def list_knowledge_base_conversations(
+    knowledge_base_id: UUID,
+    session: DatabaseSession,
+    current_user: CurrentUser,
+) -> list[ConversationSummaryRead]:
+    await require_knowledge_base_access(
+        session,
+        knowledge_base_id=knowledge_base_id,
+        user=current_user,
+    )
+    results = await chat_service.list_conversations(
+        session,
+        knowledge_base_id=knowledge_base_id,
+        user_id=current_user.id,
+    )
+    return [
+        ConversationSummaryRead(
+            id=item.conversation.id,
+            knowledge_base_id=item.conversation.knowledge_base_id,
+            title=item.conversation.title,
+            message_count=item.message_count,
+            created_at=item.conversation.created_at,
+            updated_at=item.conversation.updated_at,
+        )
+        for item in results
+    ]
 
 
 @router.post(
@@ -247,6 +281,31 @@ async def get_conversation_messages(
     )
 
 
+@router.delete(
+    "/conversations/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除当前用户的会话",
+)
+async def delete_conversation(
+    conversation_id: UUID,
+    session: DatabaseSession,
+    current_user: CurrentUser,
+) -> None:
+    conversation = await chat_service.get_conversation(
+        session,
+        conversation_id,
+        user_id=current_user.id,
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    await require_knowledge_base_access(
+        session,
+        knowledge_base_id=conversation.knowledge_base_id,
+        user=current_user,
+    )
+    await chat_service.delete_conversation(session, conversation)
+
+
 def _answer_response(result: chat_service.AnswerResult) -> ChatResponse:
     return ChatResponse(
         conversation_id=result.conversation.id,
@@ -279,7 +338,10 @@ def _answer_response(result: chat_service.AnswerResult) -> ChatResponse:
 
 def _serialize_domain_event(event: chat_service.AnswerStreamEvent) -> str:
     if event.event == "status":
-        data = ChatStreamStatusData.model_validate(event.data).model_dump(exclude_none=True)
+        data = ChatStreamStatusData.model_validate(event.data).model_dump(
+            mode="json",
+            exclude_none=True,
+        )
     elif event.event == "delta":
         data = ChatStreamDeltaData.model_validate(event.data).model_dump()
     elif event.event == "answer_reset":

@@ -16,6 +16,7 @@ import {
   Layers3,
   Link2,
   LoaderCircle,
+  MessageSquareText,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -315,6 +316,7 @@ onUnmounted(() => {
         </div>
         <div class="detail-hero__actions">
           <button class="button button--ghost" type="button" @click="router.push({ path: '/retrieval', query: { knowledgeBaseId } })"><Search :size="16" />检索验证</button>
+          <button class="button button--ghost" type="button" @click="router.push({ path: '/assistant', query: { knowledgeBaseId } })"><MessageSquareText :size="16" />开始问答</button>
           <button class="button button--ghost" type="button" @click="openEditor"><Edit3 :size="16" />编辑信息</button>
           <button class="button button--primary" type="button" @click="openImport()"><Plus :size="17" />添加资料</button>
           <button class="icon-button detail-more" type="button" aria-label="删除知识库" @click="deleteOpen = true"><MoreHorizontal :size="19" /></button>

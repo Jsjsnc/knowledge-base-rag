@@ -90,6 +90,7 @@ class ChatResponse(BaseModel):
 
 class ChatStreamStatusData(BaseModel):
     phase: str
+    conversation_id: UUID | None = None
     retrieval_query: str | None = None
     retrieved_count: int | None = None
 
@@ -131,3 +132,12 @@ class ConversationMessagesResponse(BaseModel):
     knowledge_base_id: UUID
     title: str | None
     messages: list[ConversationMessageRead]
+
+
+class ConversationSummaryRead(BaseModel):
+    id: UUID
+    knowledge_base_id: UUID
+    title: str | None
+    message_count: int
+    created_at: datetime
+    updated_at: datetime

@@ -126,6 +126,124 @@ export interface RetrievalSearchResponse {
   results: RetrievalHit[]
 }
 
+export interface ModelCall {
+  id: string
+  provider: string
+  model: string
+  purpose: 'QUERY_REWRITE' | 'ANSWER_GENERATION'
+  status: 'SUCCEEDED' | 'FAILED'
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  latency_ms: number
+  estimated_cost: string
+  cost_currency: string
+  provider_request_id: string | null
+  created_at: string
+}
+
+export interface Citation {
+  source_index: number
+  source_label: string
+  document_chunk_id: string | null
+  document_id: string
+  document_version_id: string
+  document_name: string
+  content: string
+  score: number
+  vector_score: number | null
+  keyword_score: number | null
+  fusion_score: number | null
+  rerank_score: number | null
+  vector_rank: number | null
+  keyword_rank: number | null
+  start_char: number
+  end_char: number
+  page_start: number | null
+  page_end: number | null
+  heading_path: string[] | null
+}
+
+export interface ChatInput {
+  question: string
+  conversation_id: string | null
+  top_k: number
+}
+
+export interface ChatResponse {
+  conversation_id: string
+  user_message_id: string
+  assistant_message_id: string
+  answer: string
+  raw_model_answer: string | null
+  citation_alignment_applied: boolean
+  retrieval_query: string
+  refused: boolean
+  refusal_reason: string | null
+  retrieval_mode: RetrievalMode
+  rerank_provider: string | null
+  rerank_model: string | null
+  rerank_total_tokens: number
+  rerank_latency_ms: number | null
+  citations: Citation[]
+  query_rewrite_call: ModelCall | null
+  model_call: ModelCall | null
+}
+
+export interface ChatStreamStatus {
+  phase: string
+  conversation_id?: string
+  retrieval_query?: string
+  retrieved_count?: number
+}
+
+export interface ChatStreamErrorData {
+  code: string
+  message: string
+  retryable: boolean
+}
+
+export type ChatStreamEvent =
+  | { event: 'status'; data: ChatStreamStatus }
+  | { event: 'delta'; data: { text: string } }
+  | { event: 'answer_reset'; data: { answer: string; reason: string | null } }
+  | { event: 'citation'; data: Citation }
+  | { event: 'done'; data: ChatResponse }
+  | { event: 'error'; data: ChatStreamErrorData }
+
+export interface ConversationSummary {
+  id: string
+  knowledge_base_id: string
+  title: string | null
+  message_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ConversationMessage {
+  id: string
+  turn_index: number
+  role: 'USER' | 'ASSISTANT'
+  content: string
+  raw_model_content: string | null
+  citation_alignment_applied: boolean
+  retrieval_query: string | null
+  refused: boolean
+  refusal_reason: string | null
+  retrieval_mode: RetrievalMode | null
+  rerank_model: string | null
+  citations: Citation[]
+  model_call: ModelCall | null
+  created_at: string
+}
+
+export interface ConversationMessagesResponse {
+  conversation_id: string
+  knowledge_base_id: string
+  title: string | null
+  messages: ConversationMessage[]
+}
+
 export interface Readiness {
   status: 'ready' | 'not_ready'
   checks: {

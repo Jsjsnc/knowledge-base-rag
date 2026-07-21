@@ -315,6 +315,24 @@ def test_markdown_upload_is_parsed_and_persisted() -> None:
             assert conversation_response.status_code == 200
             assert len(conversation_response.json()["messages"]) == 2
 
+            conversation_list = client.get(
+                f"/api/v1/knowledge-bases/{knowledge_base_id}/conversations"
+            )
+            assert conversation_list.status_code == 200
+            assert conversation_list.json()[0]["id"] == chat_payload["conversation_id"]
+            assert conversation_list.json()[0]["message_count"] == 2
+
+            delete_conversation = client.delete(
+                f"/api/v1/conversations/{chat_payload['conversation_id']}"
+            )
+            assert delete_conversation.status_code == 204
+            assert (
+                client.get(
+                    f"/api/v1/conversations/{chat_payload['conversation_id']}/messages"
+                ).status_code
+                == 404
+            )
+
             job_response = client.get(f"/api/v1/ingestion-jobs/{payload['ingestion_job']['id']}")
             assert job_response.status_code == 200
             assert job_response.json()["status"] == "COMPLETED"

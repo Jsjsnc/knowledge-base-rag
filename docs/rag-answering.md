@@ -3,7 +3,8 @@
 ## 当前范围
 
 当前链路从多轮查询改写、混合检索和可选Rerank生成可审计回答，目标是保证每次回答有来源、
-证据不足时能拒答、模型调用数据可追踪，并同时提供普通JSON响应与SSE流式响应。权限过滤尚未实现。
+证据不足时能拒答、模型调用数据可追踪，并同时提供普通JSON响应与SSE流式响应。检索与会话查询
+都会执行当前用户、知识库成员和文档可见性校验。
 
 ## 数据流
 
@@ -41,7 +42,9 @@ flowchart TD
 最后生成包含完整正文和Token用量的`LLMCompletion`。
 HTTP错误、空回答和响应结构异常统一转换为`LLMProviderError`，对外不透传远程错误正文。
 
-自动化测试使用HTTP Mock和确定性Stub Provider，不读取真实API Key，也不消耗模型额度。
+`local_demo`是只用于离线UI和集成验收的确定性抽取Provider：它从已组装来源中选择句子并附加
+`[Sx]`，不访问外网，也不代表真实语义推理能力。自动化测试使用HTTP Mock、Stub或`local_demo`，
+不读取真实API Key，也不消耗模型额度；任何质量评测必须使用明确记录的真实模型。
 
 ## 上下文与引用
 
@@ -95,7 +98,7 @@ JSON body，Vue前端应使用`fetch`读取`ReadableStream`，不能直接使用
 
 | 事件 | 关键字段 | 说明 |
 |---|---|---|
-| `status` | `phase`、可选`retrieval_query` | 当前处于准备或生成阶段 |
+| `status` | `phase`、可选`conversation_id`与`retrieval_query` | 当前阶段；生成开始后返回会话ID，便于失败恢复 |
 | `delta` | `text` | 模型正文增量，客户端追加显示 |
 | `answer_reset` | `answer`、`reason` | 引用校验失败或引用对齐改变最终答案时，客户端清空增量并替换；原因分别为拒答代码或`CITATION_ALIGNMENT` |
 | `citation` | 完整引用字段 | 只在回答通过引用校验并成功持久化后发送 |
@@ -105,6 +108,13 @@ JSON body，Vue前端应使用`fetch`读取`ReadableStream`，不能直接使用
 助手回答采用“完整流结束后再落库”：客户端可以实时看到增量，但数据库只有在模型正常结束、引用校验
 完成后才保存助手消息、引用和成功日志。中途断流或Provider失败时只保留用户问题及失败调用日志，不会
 产生可被会话历史误用的半截助手消息。
+
+## 会话管理
+
+- `GET /api/v1/knowledge-bases/{id}/conversations`按更新时间返回当前账号自己的会话及消息数。
+- `GET /api/v1/conversations/{id}/messages`恢复消息、拒答、引用快照和回答模型调用。
+- `DELETE /api/v1/conversations/{id}`删除当前账号的会话；数据库级联删除消息、引用与调用日志。
+- 会话列表和单会话操作都先检查知识库成员关系；其他用户的会话统一返回404，避免泄露资源存在性。
 
 ## 成本
 
