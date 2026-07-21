@@ -6,6 +6,7 @@ import type {
   ConversationMessagesResponse,
   ConversationSummary,
   DocumentUploadResult,
+  EvaluationOverview,
   IngestionJob,
   KnowledgeBase,
   KnowledgeBaseInput,
@@ -97,6 +98,10 @@ export function getCurrentUser(token: string): Promise<User> {
 
 export function listKnowledgeBases(token: string): Promise<KnowledgeBase[]> {
   return apiRequest<KnowledgeBase[]>('/knowledge-bases', { token })
+}
+
+export function getEvaluationOverview(token: string): Promise<EvaluationOverview> {
+  return apiRequest<EvaluationOverview>('/evaluations/overview', { token })
 }
 
 export function getKnowledgeBase(token: string, knowledgeBaseId: string): Promise<KnowledgeBase> {

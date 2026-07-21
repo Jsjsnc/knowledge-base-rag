@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ChatStreamError,
   deleteKnowledgeBase,
+  getEvaluationOverview,
   listConversations,
   login,
   register,
@@ -217,5 +218,19 @@ describe('API client', () => {
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toContain('/knowledge-bases/knowledge-id/conversations')
     expect((options.headers as Headers).get('Authorization')).toBe('Bearer token')
+  })
+
+  it('loads the published evaluation overview with authentication', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await getEvaluationOverview('evaluation-token')
+
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/evaluations/overview')
+    expect((options.headers as Headers).get('Authorization')).toBe('Bearer evaluation-token')
   })
 })

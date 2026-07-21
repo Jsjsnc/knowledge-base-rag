@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "dataset": {
+    "name": "Retrieval Evaluation V2",
+    "document_count": 10,
+    "question_count": 50,
+    "approved_question_count": 50,
+    "answerable_question_count": 45,
+    "unanswerable_question_count": 5,
+    "multi_evidence_question_count": 9,
+    "dataset_sha256": "025f0ac0652452c0d8e37cf381d7fd3085212af7d004bd5ec1aecc26a28404e9"
+  },
+  "retrieval_mode_run": "v2-mode-comparison/20260720T125634_241951Z",
+  "chunk_runs": [
+    {
+      "path": "v2-chunk-ablation/chunk-300/20260720T125207_169107Z",
+      "total_chunks": 73,
+      "selected": true
+    },
+    {
+      "path": "v2-chunk-ablation/chunk-500/20260720T125257_663849Z",
+      "total_chunks": 42,
+      "selected": false
+    },
+    {
+      "path": "v2-chunk-ablation/chunk-800/20260720T125348_256933Z",
+      "total_chunks": 26,
+      "selected": false
+    }
+  ],
+  "answer_quality_run": {
+    "path": "answer-quality/20260721T082201_447782Z",
+    "human_reviewed": true,
+    "cost_estimate_available": false
+  },
+  "decisions": [
+    {
+      "title": "默认采用 Hybrid",
+      "summary": "正式模式对比中 Hit@1、Recall@1 和 MRR 均为最高，同时没有 Rerank Token 开销。",
+      "tone": "positive"
+    },
+    {
+      "title": "300 / 45 分块胜出",
+      "summary": "在相同语料、题集和检索参数下，300 字符分块取得最高 Hit@1 与 MRR。",
+      "tone": "positive"
+    },
+    {
+      "title": "Rerank 暂不默认开启",
+      "summary": "本轮 Hit@1 下降 2.22 个百分点，平均延迟增加约 678 ms，并消耗 252336 Token。",
+      "tone": "warning"
+    },
+    {
+      "title": "回答质量仍处于 Pilot",
+      "summary": "5 题试跑已经逐题人工检查，但样本不足，不能作为正式评测或简历指标。",
+      "tone": "neutral"
+    }
+  ]
+}

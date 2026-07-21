@@ -36,6 +36,7 @@ tmp/
 # Evaluation runs are generated locally. Commit only deliberately selected reports.
 evaluation-results/*
 !evaluation-results/README.md
+!evaluation-results/showcase.json
 !evaluation-results/20260720T120738_290045Z/
 !evaluation-results/20260720T120738_290045Z/**
 !evaluation-results/v2-chunk-ablation/

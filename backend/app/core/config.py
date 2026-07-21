@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     allow_legacy_knowledge_base_claim: bool = False
     database_url: str = "postgresql+asyncpg://rag_user:change_me@localhost:5432/knowledge_base_rag"
     redis_url: str = "redis://localhost:16380/0"
+    evaluation_results_root: Path = Path("../evaluation-results")
     storage_root: Path = Path("../storage/uploads")
     max_upload_size_mb: int = 20
     web_fetch_timeout_seconds: float = Field(default=15.0, gt=0, le=120)

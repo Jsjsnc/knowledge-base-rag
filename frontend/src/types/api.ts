@@ -244,6 +244,107 @@ export interface ConversationMessagesResponse {
   messages: ConversationMessage[]
 }
 
+export interface EvaluationDataset {
+  name: string
+  document_count: number
+  question_count: number
+  approved_question_count: number
+  answerable_question_count: number
+  unanswerable_question_count: number
+  multi_evidence_question_count: number
+  dataset_sha256: string
+}
+
+export interface EvaluationConfiguration {
+  chunk_size: number
+  chunk_overlap: number
+  embedding_provider: string
+  embedding_model: string
+  embedding_dimension: number
+  rerank_provider: string
+  rerank_model: string
+  retrieval_candidate_k: number
+  retrieval_rrf_k: number
+}
+
+export interface RetrievalEvaluationMetrics {
+  mode: RetrievalMode
+  question_count: number
+  successful_count: number
+  success_rate: number
+  hit_at_1: number
+  hit_at_3: number
+  recall_at_1: number
+  recall_at_3: number
+  mrr: number
+  average_latency_ms: number
+  p95_latency_ms: number
+  rerank_total_tokens: number
+}
+
+export interface RetrievalEvaluationRun {
+  run_id: string
+  created_at: string
+  official: boolean
+  configuration: EvaluationConfiguration
+  modes: RetrievalEvaluationMetrics[]
+}
+
+export interface ChunkEvaluationRun {
+  run_id: string
+  created_at: string
+  official: boolean
+  chunk_size: number
+  chunk_overlap: number
+  total_chunks: number
+  selected: boolean
+  metrics: RetrievalEvaluationMetrics
+}
+
+export interface AnswerQualityRun {
+  run_id: string
+  created_at: string
+  official: boolean
+  pilot: boolean
+  human_reviewed: boolean
+  dataset_question_count: number
+  evaluated_question_count: number
+  answerable_count: number
+  unanswerable_count: number
+  success_rate: number
+  answer_correctness_rate: number
+  average_faithfulness_score: number
+  citation_accuracy: number
+  citation_recall: number
+  refusal_accuracy: number
+  unanswerable_refusal_rate: number
+  average_latency_ms: number
+  p95_latency_ms: number
+  answer_total_tokens: number
+  judge_total_tokens: number
+  answer_estimated_cost: string
+  judge_estimated_cost: string
+  cost_currency: string
+  cost_estimate_available: boolean
+  llm_model: string
+  judge_model: string
+}
+
+export interface EvaluationDecision {
+  title: string
+  summary: string
+  tone: 'positive' | 'warning' | 'neutral'
+}
+
+export interface EvaluationOverview {
+  manifest_version: number
+  dataset: EvaluationDataset
+  retrieval: RetrievalEvaluationRun
+  chunk_ablation: ChunkEvaluationRun[]
+  answer_quality: AnswerQualityRun
+  decisions: EvaluationDecision[]
+}
+
 export interface Readiness {
   status: 'ready' | 'not_ready'
   checks: {

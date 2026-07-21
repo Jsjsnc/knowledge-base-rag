@@ -48,7 +48,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'evaluations',
         name: 'evaluations',
-        component: () => import('@/views/ComingSoonView.vue'),
+        component: () => import('@/views/EvaluationsView.vue'),
         meta: { title: '效果评测', eyebrow: 'Evaluation' },
       },
       {
