@@ -77,8 +77,7 @@ async def prepare_knowledge_base(
             )
             if upload.status_code != 201:
                 raise EvaluationApiError(
-                    f"Document upload failed for {path.name} with HTTP "
-                    f"{upload.status_code}"
+                    f"Document upload failed for {path.name} with HTTP {upload.status_code}"
                 )
             try:
                 ingestion_status = upload.json()["ingestion_job"]["status"]
@@ -87,9 +86,7 @@ async def prepare_knowledge_base(
                     f"Document upload returned an invalid response for {path.name}"
                 ) from error
             if ingestion_status != "COMPLETED":
-                raise EvaluationApiError(
-                    f"Document ingestion did not complete for {path.name}"
-                )
+                raise EvaluationApiError(f"Document ingestion did not complete for {path.name}")
     return knowledge_base_id
 
 
@@ -172,8 +169,7 @@ async def run_retrieval_evaluation(
         official=official,
         dataset_question_count=len(questions),
         approved_question_count=sum(
-            question.review_status is ReviewStatus.APPROVED
-            for question in questions
+            question.review_status is ReviewStatus.APPROVED for question in questions
         ),
         answerable_question_count=sum(question.answerable for question in questions),
         modes={
@@ -288,8 +284,7 @@ def _matched_source_indices(
     return [
         index
         for index, source in enumerate(question.relevant_sources)
-        if source.document_name == result.document_name
-        and _normalize(source.evidence) in content
+        if source.document_name == result.document_name and _normalize(source.evidence) in content
     ]
 
 

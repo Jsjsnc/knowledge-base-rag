@@ -1,0 +1,40 @@
+{
+  "run_id": "20260721T082201_447782Z",
+  "created_at": "2026-07-21T08:22:01.447782+00:00",
+  "official": false,
+  "pilot": true,
+  "base_url": "http://127.0.0.1:8000",
+  "knowledge_base_id": "451c3d64-aec0-4c9b-8d70-4c1f5c4a9f67",
+  "dataset_path": "D:\\knowledge base rag\\data\\evaluation\\v2\\retrieval_questions_v2.jsonl",
+  "dataset_sha256": "025f0ac0652452c0d8e37cf381d7fd3085212af7d004bd5ec1aecc26a28404e9",
+  "dataset_question_count": 50,
+  "selected_question_ids": [
+    "expense-001",
+    "expense-002",
+    "expense-003",
+    "expense-004",
+    "unanswerable-001"
+  ],
+  "top_k": 5,
+  "correctness_threshold": 0.8,
+  "judge_provider": "openai_compatible",
+  "judge_model": "qwen-plus",
+  "experiment": {
+    "app_version": "0.1.0",
+    "environment": "development",
+    "chunk_size": 300,
+    "chunk_overlap": 45,
+    "embedding_provider": "openai_compatible",
+    "embedding_model": "text-embedding-v4",
+    "embedding_dimension": 1024,
+    "rerank_provider": "dashscope",
+    "rerank_model": "gte-rerank-v2",
+    "retrieval_candidate_k": 20,
+    "retrieval_rrf_k": 60,
+    "retrieval_mode": "hybrid",
+    "retrieval_top_k": 5,
+    "llm_provider": "openai_compatible",
+    "llm_model": "qwen-plus",
+    "query_rewrite_enabled": true
+  }
+}

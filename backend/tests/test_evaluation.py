@@ -101,10 +101,7 @@ def test_corpus_inspection_compares_chunk_variants(tmp_path: Path) -> None:
     assert inspection.documents[0].character_count > 1000
     assert inspection.variants["300"].chunk_overlap == 45
     assert inspection.variants["800"].chunk_overlap == 120
-    assert (
-        inspection.variants["300"].total_chunks
-        > inspection.variants["800"].total_chunks
-    )
+    assert inspection.variants["300"].total_chunks > inspection.variants["800"].total_chunks
 
 
 def test_chunk_coverage_rejects_evidence_split_across_chunks(tmp_path: Path) -> None:

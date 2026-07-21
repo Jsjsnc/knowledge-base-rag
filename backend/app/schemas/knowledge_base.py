@@ -32,4 +32,3 @@ class KnowledgeBaseRead(BaseModel):
     embedding_dimension: int | None
     created_at: datetime
     updated_at: datetime
-

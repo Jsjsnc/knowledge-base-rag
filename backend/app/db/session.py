@@ -14,4 +14,3 @@ async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
     )
     async with session_factory() as session:
         yield session
-

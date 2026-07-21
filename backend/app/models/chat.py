@@ -83,6 +83,13 @@ class Message(Base):
     )
     turn_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_model_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    citation_alignment_applied: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
     retrieval_query: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_refusal: Mapped[bool] = mapped_column(
         Boolean,

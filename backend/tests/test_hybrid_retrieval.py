@@ -114,9 +114,7 @@ async def test_local_reranker_reorders_candidates_without_external_calls() -> No
 @pytest.mark.asyncio
 async def test_dashscope_reranker_parses_scores_usage_and_request_id() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith(
-            "/services/rerank/text-rerank/text-rerank"
-        )
+        assert request.url.path.endswith("/services/rerank/text-rerank/text-rerank")
         assert request.headers["authorization"] == "Bearer test-key"
         payload = json.loads(request.content)
         assert payload["model"] == "gte-rerank-v2"

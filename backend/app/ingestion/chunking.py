@@ -90,9 +90,7 @@ class BoundaryAwareChunker:
         start: int,
         end: int,
     ) -> tuple[int | None, int | None, tuple[str, ...]]:
-        overlapping = [
-            span for span in spans if span.start_char < end and span.end_char > start
-        ]
+        overlapping = [span for span in spans if span.start_char < end and span.end_char > start]
         pages = [span.page_number for span in overlapping if span.page_number is not None]
         heading_path = overlapping[0].heading_path if overlapping else ()
         return (
@@ -100,4 +98,3 @@ class BoundaryAwareChunker:
             max(pages) if pages else None,
             heading_path,
         )
-

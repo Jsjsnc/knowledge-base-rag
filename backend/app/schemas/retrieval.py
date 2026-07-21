@@ -50,4 +50,5 @@ class VectorSearchResponse(BaseModel):
     rerank_total_tokens: int
     rerank_latency_ms: int | None
     rerank_request_id: str | None
+    cache_hit: bool = False
     results: list[VectorSearchHit]

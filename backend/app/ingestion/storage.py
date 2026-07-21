@@ -13,8 +13,11 @@ from app.ingestion.exceptions import (
     UnsupportedFileTypeError,
 )
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".md", ".markdown"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".md", ".markdown", ".html", ".htm"}
 UPLOAD_CHUNK_SIZE = 1024 * 1024
+MAX_OFFICE_ARCHIVE_FILES = 10_000
+MAX_OFFICE_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+MAX_OFFICE_COMPRESSION_RATIO = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +103,11 @@ class FileStorage:
         target = self._resolve_relative(Path(relative_path))
         target.unlink(missing_ok=True)
 
+    def resolve(self, relative_path: str) -> Path:
+        """Resolve a stored relative path without allowing it to escape the root."""
+
+        return self._resolve_relative(Path(relative_path))
+
     def _resolve_relative(self, relative_path: Path) -> Path:
         candidate = (self.root / relative_path).resolve()
         try:
@@ -129,12 +137,41 @@ class FileStorage:
                 raise InvalidFileContentError("The file does not contain a valid PDF signature")
             return
 
-        if extension == ".docx":
+        if extension in {".docx", ".xlsx"}:
             try:
                 with ZipFile(path) as archive:
                     names = set(archive.namelist())
+                    _validate_office_archive_size(path, archive)
             except BadZipFile as error:
-                raise InvalidFileContentError("The file is not a valid DOCX archive") from error
-            required = {"[Content_Types].xml", "word/document.xml"}
+                raise InvalidFileContentError(
+                    f"The file is not a valid {extension.removeprefix('.').upper()} archive"
+                ) from error
+            required = (
+                {"[Content_Types].xml", "word/document.xml"}
+                if extension == ".docx"
+                else {"[Content_Types].xml", "xl/workbook.xml"}
+            )
             if not required.issubset(names):
-                raise InvalidFileContentError("The DOCX archive is missing required files")
+                raise InvalidFileContentError(
+                    f"The {extension.removeprefix('.').upper()} archive is missing required files"
+                )
+            return
+
+        if extension in {".html", ".htm"}:
+            with path.open("rb") as source:
+                sample = source.read(64 * 1024).lower()
+            markers = (b"<!doctype html", b"<html", b"<head", b"<body", b"<main", b"<article")
+            if not any(marker in sample for marker in markers):
+                raise InvalidFileContentError("The file does not contain recognizable HTML markup")
+
+
+def _validate_office_archive_size(path: Path, archive: ZipFile) -> None:
+    entries = archive.infolist()
+    total_uncompressed = sum(entry.file_size for entry in entries)
+    compressed_size = max(path.stat().st_size, 1)
+    if len(entries) > MAX_OFFICE_ARCHIVE_FILES:
+        raise InvalidFileContentError("Office archive contains too many files")
+    if total_uncompressed > MAX_OFFICE_UNCOMPRESSED_BYTES:
+        raise InvalidFileContentError("Office archive expands beyond the safety limit")
+    if total_uncompressed / compressed_size > MAX_OFFICE_COMPRESSION_RATIO:
+        raise InvalidFileContentError("Office archive compression ratio is unsafe")

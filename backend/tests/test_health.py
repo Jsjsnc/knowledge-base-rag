@@ -20,8 +20,6 @@ def test_health_check() -> None:
     }
 
 
-
-
 def test_readiness_check_returns_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

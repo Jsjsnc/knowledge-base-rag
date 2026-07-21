@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.document import DocumentStatus, IngestionStatus
 
@@ -31,6 +31,8 @@ class DocumentVersionRead(BaseModel):
     parser_name: str | None
     page_count: int | None
     character_count: int | None
+    source_url: str | None
+    source_fetched_at: datetime | None
     created_at: datetime
 
 
@@ -42,6 +44,11 @@ class IngestionJobRead(BaseModel):
     status: IngestionStatus
     error_code: str | None
     error_message: str | None
+    celery_task_id: str | None
+    stage: str
+    progress_percent: int
+    attempt_count: int
+    retryable: bool
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
@@ -52,6 +59,10 @@ class DocumentUploadResponse(BaseModel):
     document: DocumentRead
     version: DocumentVersionRead
     ingestion_job: IngestionJobRead
+
+
+class WebPageIngestRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
 
 
 class DocumentDetailResponse(BaseModel):

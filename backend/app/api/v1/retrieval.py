@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -18,6 +18,7 @@ from app.schemas.retrieval import (
 )
 from app.services import knowledge_base as knowledge_base_service
 from app.services.retrieval import retrieve
+from app.services.retrieval_cache import RetrievalCache, RetrievalCacheKey
 
 router = APIRouter()
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
@@ -31,6 +32,7 @@ DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 async def search_knowledge_base(
     knowledge_base_id: UUID,
     request: VectorSearchRequest,
+    http_request: Request,
     session: DatabaseSession,
 ) -> VectorSearchResponse:
     knowledge_base = await knowledge_base_service.get_knowledge_base(
@@ -42,6 +44,7 @@ async def search_knowledge_base(
 
     settings = get_settings()
     mode = request.mode or RetrievalMode(settings.retrieval_mode)
+    top_k = request.top_k or settings.retrieval_top_k
     query_embedding: list[float] | None = None
     embedding_model: str | None = None
     rerank_provider = None
@@ -54,21 +57,40 @@ async def search_knowledge_base(
             }:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        "Knowledge base must be reindexed with the configured "
-                        "embedding model"
-                    ),
+                    detail=("Knowledge base must be reindexed with the configured embedding model"),
                 )
-            query_embedding = await embedding_provider.embed_query(request.query)
             embedding_model = embedding_provider.model_name
         if mode.uses_rerank:
             rerank_provider = create_rerank_provider(settings)
+
+        cache = RetrievalCache(
+            http_request.app.state.redis,
+            enabled=settings.retrieval_cache_enabled,
+            ttl_seconds=settings.retrieval_cache_ttl_seconds,
+        )
+        cache_key = RetrievalCacheKey(
+            knowledge_base_id=knowledge_base_id,
+            query=request.query,
+            mode=mode.value,
+            top_k=top_k,
+            candidate_k=settings.retrieval_candidate_k,
+            rrf_k=settings.retrieval_rrf_k,
+            embedding_model=embedding_model,
+            rerank_provider=(rerank_provider.provider_name if rerank_provider else None),
+            rerank_model=(rerank_provider.model_name if rerank_provider else None),
+        )
+        cached = await cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        if mode.uses_vector:
+            query_embedding = await embedding_provider.embed_query(request.query)
         result = await retrieve(
             session,
             knowledge_base_id=knowledge_base_id,
             query=request.query,
             mode=mode,
-            top_k=request.top_k or settings.retrieval_top_k,
+            top_k=top_k,
             candidate_k=settings.retrieval_candidate_k,
             rrf_k=settings.retrieval_rrf_k,
             query_embedding=query_embedding,
@@ -81,7 +103,7 @@ async def search_knowledge_base(
             detail=str(error),
         ) from error
 
-    return VectorSearchResponse(
+    response = VectorSearchResponse(
         query=request.query,
         mode=result.mode,
         embedding_model=embedding_model,
@@ -93,7 +115,8 @@ async def search_knowledge_base(
         rerank_latency_ms=result.rerank_latency_ms,
         rerank_request_id=result.rerank_request_id,
         results=[
-            VectorSearchHit.model_validate(item, from_attributes=True)
-            for item in result.results
+            VectorSearchHit.model_validate(item, from_attributes=True) for item in result.results
         ],
     )
+    await cache.set(cache_key, response)
+    return response

@@ -165,6 +165,4 @@ def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
             dimension=settings.embedding_dimension,
             timeout_seconds=settings.embedding_timeout_seconds,
         )
-    raise EmbeddingProviderError(
-        f"Unsupported embedding provider: {settings.embedding_provider}"
-    )
+    raise EmbeddingProviderError(f"Unsupported embedding provider: {settings.embedding_provider}")

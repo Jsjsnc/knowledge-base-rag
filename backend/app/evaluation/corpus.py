@@ -22,22 +22,16 @@ def inspect_markdown_corpus(
 ) -> CorpusInspection:
     paths = sorted(path for path in documents_directory.glob("*.md") if path.is_file())
     if not paths:
-        raise CorpusInspectionError(
-            f"No Markdown documents found in: {documents_directory}"
-        )
+        raise CorpusInspectionError(f"No Markdown documents found in: {documents_directory}")
     normalized_sizes = sorted(set(chunk_sizes))
     if not normalized_sizes or normalized_sizes[0] < 100:
         raise CorpusInspectionError("Chunk sizes must contain integers of at least 100")
     if not 0 <= overlap_ratio < 0.5:
         raise CorpusInspectionError("Overlap ratio must be at least 0 and below 0.5")
 
-    parsed_documents = [
-        (path, parse_document(path, path.suffix.lower())) for path in paths
-    ]
+    parsed_documents = [(path, parse_document(path, path.suffix.lower())) for path in paths]
     variants: dict[str, CorpusVariantSummary] = {}
-    chunks_by_document: dict[str, dict[str, int]] = {
-        path.name: {} for path, _ in parsed_documents
-    }
+    chunks_by_document: dict[str, dict[str, int]] = {path.name: {} for path, _ in parsed_documents}
     for chunk_size in normalized_sizes:
         overlap = round(chunk_size * overlap_ratio)
         chunker = BoundaryAwareChunker(chunk_size=chunk_size, overlap=overlap)
@@ -78,14 +72,8 @@ def validate_evidence_chunk_coverage(
     chunk_sizes: list[int],
     overlap_ratio: float,
 ) -> dict[str, int]:
-    paths = {
-        path.name: path
-        for path in documents_directory.glob("*.md")
-        if path.is_file()
-    }
-    relevant_source_count = sum(
-        len(question.relevant_sources) for question in questions
-    )
+    paths = {path.name: path for path in documents_directory.glob("*.md") if path.is_file()}
+    relevant_source_count = sum(len(question.relevant_sources) for question in questions)
     coverage: dict[str, int] = {}
     errors: list[str] = []
     for chunk_size in sorted(set(chunk_sizes)):

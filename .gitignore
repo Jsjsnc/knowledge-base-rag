@@ -42,3 +42,7 @@ evaluation-results/*
 !evaluation-results/v2-chunk-ablation/**
 !evaluation-results/v2-mode-comparison/
 !evaluation-results/v2-mode-comparison/**
+!evaluation-results/answer-quality/
+evaluation-results/answer-quality/*
+!evaluation-results/answer-quality/20260721T082201_447782Z/
+!evaluation-results/answer-quality/20260721T082201_447782Z/**

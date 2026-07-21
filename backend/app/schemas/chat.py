@@ -73,6 +73,8 @@ class ChatResponse(BaseModel):
     user_message_id: UUID
     assistant_message_id: UUID
     answer: str
+    raw_model_answer: str | None = None
+    citation_alignment_applied: bool = False
     retrieval_query: str
     refused: bool
     refusal_reason: str | None
@@ -112,6 +114,8 @@ class ConversationMessageRead(BaseModel):
     turn_index: int
     role: MessageRole
     content: str
+    raw_model_content: str | None
+    citation_alignment_applied: bool
     retrieval_query: str | None
     refused: bool
     refusal_reason: str | None

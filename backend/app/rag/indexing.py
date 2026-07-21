@@ -21,18 +21,14 @@ async def index_document_version(
     if not chunks:
         raise IndexingError("Document did not produce any searchable chunks")
 
-    vectors = await embedding_provider.embed_documents(
-        [chunk.content for chunk in chunks]
-    )
+    vectors = await embedding_provider.embed_documents([chunk.content for chunk in chunks])
     if len(vectors) != len(chunks):
         raise EmbeddingProviderError("Embedding count does not match chunk count")
     if any(len(vector) != embedding_provider.dimension for vector in vectors):
         raise EmbeddingProviderError("Embedding dimension does not match provider configuration")
 
     await session.execute(
-        delete(DocumentChunk).where(
-            DocumentChunk.document_version_id == version.id
-        )
+        delete(DocumentChunk).where(DocumentChunk.document_version_id == version.id)
     )
     records = [
         DocumentChunk(

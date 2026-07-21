@@ -1,7 +1,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -11,9 +20,14 @@ from app.ingestion.exceptions import (
     EmbeddingProviderError,
     FileTooLargeError,
     InvalidFileContentError,
+    InvalidWebPageUrlError,
+    TaskQueueError,
     UnsupportedFileTypeError,
+    UnsupportedWebContentTypeError,
+    WebPageFetchError,
 )
 from app.ingestion.storage import FileStorage
+from app.ingestion.web import create_web_page_fetcher
 from app.models.document import Document
 from app.rag.embeddings import create_embedding_provider
 from app.schemas.document import (
@@ -23,9 +37,12 @@ from app.schemas.document import (
     DocumentUploadResponse,
     DocumentVersionRead,
     IngestionJobRead,
+    WebPageIngestRequest,
 )
 from app.services import document as document_service
 from app.services import knowledge_base as knowledge_base_service
+from app.services.retrieval_cache import RetrievalCache
+from app.tasks.ingestion import enqueue_ingestion_job
 
 router = APIRouter()
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
@@ -39,8 +56,12 @@ DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 )
 async def upload_document(
     knowledge_base_id: UUID,
+    request: Request,
     session: DatabaseSession,
-    file: Annotated[UploadFile, File(description="PDF、DOCX或Markdown文件")],
+    file: Annotated[
+        UploadFile,
+        File(description="PDF、DOCX、XLSX、HTML或Markdown文件"),
+    ],
 ) -> DocumentUploadResponse:
     knowledge_base = await knowledge_base_service.get_knowledge_base(
         session,
@@ -51,14 +72,22 @@ async def upload_document(
 
     settings = get_settings()
     storage = FileStorage(settings.storage_root, settings.max_upload_size_mb)
-    try:
-        chunker = BoundaryAwareChunker(settings.chunk_size, settings.chunk_overlap)
-        embedding_provider = create_embedding_provider(settings)
-    except (ValueError, EmbeddingProviderError) as error:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(error),
-        ) from error
+    chunker = None
+    embedding_provider = None
+    cache = RetrievalCache(
+        request.app.state.redis,
+        enabled=settings.retrieval_cache_enabled,
+        ttl_seconds=settings.retrieval_cache_ttl_seconds,
+    )
+    if not settings.ingestion_async_enabled:
+        try:
+            chunker = BoundaryAwareChunker(settings.chunk_size, settings.chunk_overlap)
+            embedding_provider = create_embedding_provider(settings)
+        except (ValueError, EmbeddingProviderError) as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
     try:
         result = await document_service.ingest_document(
             session,
@@ -67,6 +96,8 @@ async def upload_document(
             storage=storage,
             chunker=chunker,
             embedding_provider=embedding_provider,
+            process_immediately=not settings.ingestion_async_enabled,
+            cache_version_bumper=cache,
         )
     except UnsupportedFileTypeError as error:
         raise HTTPException(
@@ -83,6 +114,97 @@ async def upload_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from error
+
+    if settings.ingestion_async_enabled:
+        await _enqueue_or_raise(session, result.job.id)
+        await session.refresh(result.job)
+
+    return DocumentUploadResponse(
+        document=DocumentRead.model_validate(result.document),
+        version=DocumentVersionRead.model_validate(result.version),
+        ingestion_job=IngestionJobRead.model_validate(result.job),
+    )
+
+
+@router.post(
+    "/knowledge-bases/{knowledge_base_id}/web-pages",
+    response_model=DocumentUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="抓取并摄取公开静态网页",
+)
+async def ingest_web_page(
+    knowledge_base_id: UUID,
+    payload: WebPageIngestRequest,
+    request: Request,
+    session: DatabaseSession,
+) -> DocumentUploadResponse:
+    knowledge_base = await knowledge_base_service.get_knowledge_base(
+        session,
+        knowledge_base_id,
+    )
+    if knowledge_base is None:
+        raise HTTPException(status_code=404, detail="Knowledge base not found")
+
+    settings = get_settings()
+    storage = FileStorage(settings.storage_root, settings.max_upload_size_mb)
+    chunker = None
+    embedding_provider = None
+    cache = RetrievalCache(
+        request.app.state.redis,
+        enabled=settings.retrieval_cache_enabled,
+        ttl_seconds=settings.retrieval_cache_ttl_seconds,
+    )
+    try:
+        fetcher = create_web_page_fetcher(settings)
+        if not settings.ingestion_async_enabled:
+            chunker = BoundaryAwareChunker(settings.chunk_size, settings.chunk_overlap)
+            embedding_provider = create_embedding_provider(settings)
+    except (ValueError, EmbeddingProviderError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(error),
+        ) from error
+    try:
+        result = await document_service.ingest_web_page(
+            session,
+            knowledge_base=knowledge_base,
+            url=payload.url,
+            fetcher=fetcher,
+            storage=storage,
+            chunker=chunker,
+            embedding_provider=embedding_provider,
+            process_immediately=not settings.ingestion_async_enabled,
+            cache_version_bumper=cache,
+        )
+    except InvalidWebPageUrlError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+    except FileTooLargeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(error),
+        ) from error
+    except UnsupportedWebContentTypeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=str(error),
+        ) from error
+    except WebPageFetchError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+    except (UnsupportedFileTypeError, InvalidFileContentError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    if settings.ingestion_async_enabled:
+        await _enqueue_or_raise(session, result.job.id)
+        await session.refresh(result.job)
 
     return DocumentUploadResponse(
         document=DocumentRead.model_validate(result.document),
@@ -175,3 +297,53 @@ async def get_ingestion_job(
     if job is None:
         raise HTTPException(status_code=404, detail="Ingestion job not found")
     return IngestionJobRead.model_validate(job)
+
+
+@router.post(
+    "/ingestion-jobs/{job_id}/retry",
+    response_model=IngestionJobRead,
+    summary="Retry a failed document ingestion job",
+)
+async def retry_ingestion_job(
+    job_id: UUID,
+    session: DatabaseSession,
+) -> IngestionJobRead:
+    job = await document_service.get_ingestion_job(session, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Ingestion job not found")
+    if job.status.value != "FAILED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only failed ingestion jobs can be retried",
+        )
+    await document_service.prepare_ingestion_retry(session, job_id=job_id)
+    await _enqueue_or_raise(session, job_id)
+    refreshed = await document_service.get_ingestion_job(session, job_id)
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="Ingestion job not found")
+    return IngestionJobRead.model_validate(refreshed)
+
+
+async def _enqueue_or_raise(session: AsyncSession, job_id: UUID) -> None:
+    try:
+        task_id = enqueue_ingestion_job(job_id)
+        await document_service.set_ingestion_task_id(
+            session,
+            job_id=job_id,
+            task_id=task_id,
+        )
+    except Exception as error:
+        queue_error = TaskQueueError("Background ingestion queue is unavailable")
+        await document_service.mark_ingestion_failure(
+            session,
+            job_id=job_id,
+            error=queue_error,
+            will_retry=False,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "message": str(queue_error),
+                "job_id": str(job_id),
+            },
+        ) from error

@@ -33,9 +33,7 @@ def calculate_question_metrics(
             min(1.0, len(matched) / relevant_source_count),
             8,
         )
-    reciprocal_rank = (
-        round(1 / first_relevant_rank, 8) if first_relevant_rank is not None else 0.0
-    )
+    reciprocal_rank = round(1 / first_relevant_rank, 8) if first_relevant_rank is not None else 0.0
     return QuestionMetrics(
         hit_at_k=hit_at_k,
         recall_at_k=recall_at_k,
@@ -55,9 +53,7 @@ def summarize_mode(
     hit_at_k = {
         str(k): _mean(
             [
-                float(result.metrics.hit_at_k[str(k)])
-                if result.metrics is not None
-                else 0.0
+                float(result.metrics.hit_at_k[str(k)]) if result.metrics is not None else 0.0
                 for result in answerable
             ]
         )
@@ -66,9 +62,7 @@ def summarize_mode(
     recall_at_k = {
         str(k): _mean(
             [
-                result.metrics.recall_at_k[str(k)]
-                if result.metrics is not None
-                else 0.0
+                result.metrics.recall_at_k[str(k)] if result.metrics is not None else 0.0
                 for result in answerable
             ]
         )
@@ -85,9 +79,7 @@ def summarize_mode(
         recall_at_k=recall_at_k,
         mrr=_mean(
             [
-                result.metrics.reciprocal_rank
-                if result.metrics is not None
-                else 0.0
+                result.metrics.reciprocal_rank if result.metrics is not None else 0.0
                 for result in answerable
             ]
         ),

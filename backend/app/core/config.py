@@ -15,13 +15,20 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
-    database_url: str = (
-        "postgresql+asyncpg://rag_user:change_me@localhost:5432/"
-        "knowledge_base_rag"
-    )
-    redis_url: str = "redis://localhost:6380/0"
+    database_url: str = "postgresql+asyncpg://rag_user:change_me@localhost:5432/knowledge_base_rag"
+    redis_url: str = "redis://localhost:16380/0"
     storage_root: Path = Path("../storage/uploads")
     max_upload_size_mb: int = 20
+    web_fetch_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    max_web_page_size_mb: int = Field(default=5, ge=1, le=20)
+    max_web_redirects: int = Field(default=3, ge=0, le=10)
+    ingestion_async_enabled: bool = True
+    celery_broker_url: str = "redis://localhost:16380/1"
+    celery_result_backend: str = "redis://localhost:16380/2"
+    ingestion_max_retries: int = Field(default=2, ge=0, le=10)
+    ingestion_retry_backoff_seconds: int = Field(default=5, ge=1, le=3600)
+    retrieval_cache_enabled: bool = True
+    retrieval_cache_ttl_seconds: int = Field(default=300, ge=1, le=86400)
     chunk_size: int = 300
     chunk_overlap: int = 45
     embedding_provider: str = "local_hash"

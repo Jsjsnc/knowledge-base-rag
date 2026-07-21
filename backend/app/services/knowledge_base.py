@@ -30,10 +30,7 @@ async def list_knowledge_bases(
     limit: int,
 ) -> list[KnowledgeBase]:
     statement = (
-        select(KnowledgeBase)
-        .order_by(KnowledgeBase.created_at.desc())
-        .offset(offset)
-        .limit(limit)
+        select(KnowledgeBase).order_by(KnowledgeBase.created_at.desc()).offset(offset).limit(limit)
     )
     result = await session.scalars(statement)
     return list(result.all())
@@ -69,4 +66,3 @@ async def delete_knowledge_base(
 ) -> None:
     await session.delete(knowledge_base)
     await session.commit()
-

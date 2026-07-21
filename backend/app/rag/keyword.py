@@ -12,9 +12,7 @@ def tokenize_for_keyword_search(text: str) -> list[str]:
     for sequence in CJK_SEQUENCE.findall(text):
         if len(sequence) == 1:
             continue
-        tokens.extend(
-            sequence[index : index + 2] for index in range(len(sequence) - 1)
-        )
+        tokens.extend(sequence[index : index + 2] for index in range(len(sequence) - 1))
     return tokens
 
 

@@ -60,12 +60,8 @@ async def chat_with_knowledge_base(
     settings = get_settings()
     mode = RetrievalMode(settings.retrieval_mode)
     try:
-        embedding_provider = (
-            create_embedding_provider(settings) if mode.uses_vector else None
-        )
-        rerank_provider = (
-            create_rerank_provider(settings) if mode.uses_rerank else None
-        )
+        embedding_provider = create_embedding_provider(settings) if mode.uses_vector else None
+        rerank_provider = create_rerank_provider(settings) if mode.uses_rerank else None
         llm_provider = create_llm_provider(settings)
         result = await chat_service.answer_question(
             session,
@@ -120,12 +116,8 @@ async def stream_chat_with_knowledge_base(
     settings = get_settings()
     mode = RetrievalMode(settings.retrieval_mode)
     try:
-        embedding_provider = (
-            create_embedding_provider(settings) if mode.uses_vector else None
-        )
-        rerank_provider = (
-            create_rerank_provider(settings) if mode.uses_rerank else None
-        )
+        embedding_provider = create_embedding_provider(settings) if mode.uses_vector else None
+        rerank_provider = create_rerank_provider(settings) if mode.uses_rerank else None
         llm_provider = create_llm_provider(settings)
     except (EmbeddingProviderError, LLMProviderError, RerankProviderError) as error:
         raise HTTPException(
@@ -219,15 +211,14 @@ async def get_conversation_messages(
                 turn_index=item.message.turn_index,
                 role=item.message.role,
                 content=item.message.content,
+                raw_model_content=item.message.raw_model_content,
+                citation_alignment_applied=(item.message.citation_alignment_applied),
                 retrieval_query=item.message.retrieval_query,
                 refused=item.message.is_refusal,
                 refusal_reason=item.message.refusal_reason,
                 retrieval_mode=item.message.retrieval_mode,
                 rerank_model=item.message.rerank_model,
-                citations=[
-                    CitationRead.model_validate(citation)
-                    for citation in item.citations
-                ],
+                citations=[CitationRead.model_validate(citation) for citation in item.citations],
                 model_call=(
                     ModelCallRead.model_validate(item.model_call)
                     if item.model_call is not None
@@ -246,6 +237,8 @@ def _answer_response(result: chat_service.AnswerResult) -> ChatResponse:
         user_message_id=result.user_message.id,
         assistant_message_id=result.assistant_message.id,
         answer=result.assistant_message.content,
+        raw_model_answer=result.assistant_message.raw_model_content,
+        citation_alignment_applied=(result.assistant_message.citation_alignment_applied),
         retrieval_query=result.retrieval_query,
         refused=result.assistant_message.is_refusal,
         refusal_reason=result.assistant_message.refusal_reason,
@@ -254,9 +247,7 @@ def _answer_response(result: chat_service.AnswerResult) -> ChatResponse:
         rerank_model=result.retrieval.rerank_model,
         rerank_total_tokens=result.retrieval.rerank_total_tokens,
         rerank_latency_ms=result.retrieval.rerank_latency_ms,
-        citations=[
-            CitationRead.model_validate(citation) for citation in result.citations
-        ],
+        citations=[CitationRead.model_validate(citation) for citation in result.citations],
         query_rewrite_call=(
             ModelCallRead.model_validate(result.query_rewrite_call)
             if result.query_rewrite_call is not None
@@ -272,9 +263,7 @@ def _answer_response(result: chat_service.AnswerResult) -> ChatResponse:
 
 def _serialize_domain_event(event: chat_service.AnswerStreamEvent) -> str:
     if event.event == "status":
-        data = ChatStreamStatusData.model_validate(event.data).model_dump(
-            exclude_none=True
-        )
+        data = ChatStreamStatusData.model_validate(event.data).model_dump(exclude_none=True)
     elif event.event == "delta":
         data = ChatStreamDeltaData.model_validate(event.data).model_dump()
     elif event.event == "answer_reset":

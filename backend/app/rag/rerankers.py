@@ -148,9 +148,7 @@ class DashScopeRerankProvider:
             )
             total_tokens = int(body.get("usage", {}).get("total_tokens", 0))
         except (KeyError, TypeError, ValueError) as error:
-            raise RerankProviderError(
-                "Rerank service returned an invalid response"
-            ) from error
+            raise RerankProviderError("Rerank service returned an invalid response") from error
         _validate_scores(scores, document_count=len(documents))
         request_id = response.headers.get("x-request-id") or body.get("request_id")
         if request_id is not None and not isinstance(request_id, str):
@@ -172,9 +170,7 @@ def create_rerank_provider(settings: Settings) -> RerankProvider:
             model=settings.rerank_model,
             timeout_seconds=settings.rerank_timeout_seconds,
         )
-    raise RerankProviderError(
-        f"Unsupported rerank provider: {settings.rerank_provider}"
-    )
+    raise RerankProviderError(f"Unsupported rerank provider: {settings.rerank_provider}")
 
 
 def _validate_scores(

@@ -24,4 +24,3 @@ class KnowledgeBase(TimestampMixin, Base):
     @classmethod
     def from_create(cls, data: "KnowledgeBaseCreate") -> "KnowledgeBase":
         return cls(**data.model_dump())
-

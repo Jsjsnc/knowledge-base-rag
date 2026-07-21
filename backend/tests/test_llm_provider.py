@@ -20,9 +20,7 @@ async def test_openai_compatible_llm_provider_parses_completion_and_usage() -> N
             200,
             headers={"x-request-id": "request-123"},
             json={
-                "choices": [
-                    {"message": {"content": "报销需要发票 [S1]。"}}
-                ],
+                "choices": [{"message": {"content": "报销需要发票 [S1]。"}}],
                 "usage": {
                     "prompt_tokens": 101,
                     "completion_tokens": 19,
@@ -40,9 +38,7 @@ async def test_openai_compatible_llm_provider_parses_completion_and_usage() -> N
         transport=httpx.MockTransport(handler),
     )
 
-    result = await provider.complete(
-        [LLMChatMessage(role="user", content="报销需要什么？")]
-    )
+    result = await provider.complete([LLMChatMessage(role="user", content="报销需要什么？")])
 
     assert result.content == "报销需要发票 [S1]。"
     assert result.input_tokens == 101
@@ -112,9 +108,7 @@ async def test_openai_compatible_llm_provider_streams_deltas_and_usage() -> None
 
     chunks = [
         chunk
-        async for chunk in provider.stream(
-            [LLMChatMessage(role="user", content="报销需要什么？")]
-        )
+        async for chunk in provider.stream([LLMChatMessage(role="user", content="报销需要什么？")])
     ]
 
     assert [chunk.delta for chunk in chunks[:-1]] == ["报销", "需要发票 [S1]。"]
@@ -142,7 +136,5 @@ async def test_openai_compatible_llm_provider_rejects_invalid_stream_event() -> 
     )
 
     with pytest.raises(LLMProviderError, match="LLM streaming request failed"):
-        async for _ in provider.stream(
-            [LLMChatMessage(role="user", content="question")]
-        ):
+        async for _ in provider.stream([LLMChatMessage(role="user", content="question")]):
             pass

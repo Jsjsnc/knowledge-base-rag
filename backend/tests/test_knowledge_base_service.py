@@ -52,4 +52,3 @@ async def test_knowledge_base_crud(session: AsyncSession) -> None:
 
     await delete_knowledge_base(session, updated)
     assert await get_knowledge_base(session, created.id) is None
-

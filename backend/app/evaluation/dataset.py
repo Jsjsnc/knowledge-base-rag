@@ -27,9 +27,7 @@ def load_questions(path: Path) -> list[EvaluationQuestion]:
                     f"Invalid evaluation question on line {line_number}"
                 ) from error
             if question.id in identifiers:
-                raise EvaluationDatasetError(
-                    f"Duplicate evaluation question id: {question.id}"
-                )
+                raise EvaluationDatasetError(f"Duplicate evaluation question id: {question.id}")
             identifiers.add(question.id)
             questions.append(question)
     if not questions:
@@ -43,9 +41,7 @@ def require_reviewed_questions(
     allow_unreviewed: bool,
 ) -> bool:
     pending = [
-        question.id
-        for question in questions
-        if question.review_status is not ReviewStatus.APPROVED
+        question.id for question in questions if question.review_status is not ReviewStatus.APPROVED
     ]
     if pending and not allow_unreviewed:
         preview = ", ".join(pending[:5])
@@ -70,13 +66,9 @@ def validate_source_evidence(
         for source in question.relevant_sources:
             document = documents.get(source.document_name)
             if document is None:
-                errors.append(
-                    f"{question.id}: document not found: {source.document_name}"
-                )
+                errors.append(f"{question.id}: document not found: {source.document_name}")
             elif _normalize(source.evidence) not in document:
-                errors.append(
-                    f"{question.id}: evidence not found in {source.document_name}"
-                )
+                errors.append(f"{question.id}: evidence not found in {source.document_name}")
     if errors:
         preview = "; ".join(errors[:5])
         raise EvaluationDatasetError(
@@ -94,12 +86,10 @@ def dataset_statistics(questions: list[EvaluationQuestion]) -> dict[str, object]
         "answerable_count": sum(question.answerable for question in questions),
         "unanswerable_count": sum(not question.answerable for question in questions),
         "approved_count": sum(
-            question.review_status is ReviewStatus.APPROVED
-            for question in questions
+            question.review_status is ReviewStatus.APPROVED for question in questions
         ),
         "pending_count": sum(
-            question.review_status is ReviewStatus.PENDING
-            for question in questions
+            question.review_status is ReviewStatus.PENDING for question in questions
         ),
         "tag_counts": dict(sorted(tag_counts.items())),
     }

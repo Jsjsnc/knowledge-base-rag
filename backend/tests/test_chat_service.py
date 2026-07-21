@@ -105,8 +105,30 @@ class InvalidCitationStreamLLMProvider(StubLLMProvider):
         )
 
 
-def make_search_result(*, score: float) -> VectorSearchResult:
-    content = "员工报销时必须提交有效发票。"
+class MisalignedCitationStreamLLMProvider(StubLLMProvider):
+    async def stream(self, messages: list[LLMChatMessage]):  # type: ignore[no-untyped-def]
+        self.call_count += 1
+        self.messages = messages
+        answer = "员工应在费用发生后的30个自然日内提交报销申请。[S2]"
+        for delta in ["员工应在费用发生后的30个自然日内", "提交报销申请。[S2]"]:
+            yield LLMStreamChunk(delta=delta)
+        yield LLMStreamChunk(
+            completion=LLMCompletion(
+                content=answer,
+                input_tokens=100,
+                output_tokens=20,
+                total_tokens=120,
+                provider_request_id="stub-alignment-stream-request",
+            )
+        )
+
+
+def make_search_result(
+    *,
+    score: float,
+    content: str = "员工报销时必须提交有效发票。",
+    vector_rank: int = 1,
+) -> VectorSearchResult:
     return VectorSearchResult(
         chunk_id=uuid4(),
         document_id=uuid4(),
@@ -120,7 +142,7 @@ def make_search_result(*, score: float) -> VectorSearchResult:
         page_end=None,
         heading_path=["票据要求"],
         vector_score=score,
-        vector_rank=1,
+        vector_rank=vector_rank,
     )
 
 
@@ -129,6 +151,27 @@ def make_retrieval_result(*, score: float) -> RetrievalPipelineResult:
         mode=RetrievalMode.VECTOR,
         results=(make_search_result(score=score),),
         vector_candidate_count=1,
+        keyword_candidate_count=0,
+    )
+
+
+def make_alignment_retrieval_result() -> RetrievalPipelineResult:
+    direct_content = "员工应在费用发生后的30个自然日内提交报销申请。"
+    indirect_content = "退回补正不会重新计算最初的30个自然日报销期限。"
+    return RetrievalPipelineResult(
+        mode=RetrievalMode.VECTOR,
+        results=(
+            make_search_result(
+                score=0.9,
+                content=direct_content,
+            ),
+            make_search_result(
+                score=0.8,
+                content=indirect_content,
+                vector_rank=2,
+            ),
+        ),
+        vector_candidate_count=2,
         keyword_candidate_count=0,
     )
 
@@ -233,6 +276,48 @@ async def test_answer_question_persists_valid_citation_and_usage(
         "user",
     ]
     assert len(history) == 4
+
+
+@pytest.mark.asyncio
+async def test_answer_question_aligns_single_citation_and_audits_raw_answer(
+    session_factory,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_alignment_retrieval_result()
+
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
+    raw_answer = "员工应在费用发生后的30个自然日内提交报销申请。[S2]"
+    llm = StubLLMProvider(raw_answer)
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(
+            name="test-citation-alignment",
+            embedding_model="local-hash-v1",
+            embedding_dimension=1024,
+        )
+        session.add(knowledge_base)
+        await session.commit()
+
+        result = await chat_service.answer_question(
+            session,
+            knowledge_base=knowledge_base,
+            question="费用产生后，一个月内的提交要求是什么？",
+            conversation_id=None,
+            top_k=5,
+            embedding_provider=LocalHashEmbeddingProvider(),
+            rerank_provider=None,
+            llm_provider=llm,
+            settings=make_settings(),
+        )
+        persisted = await session.get(Message, result.assistant_message.id)
+
+    assert result.assistant_message.content.endswith("[S1]")
+    assert result.assistant_message.raw_model_content == raw_answer
+    assert result.assistant_message.citation_alignment_applied is True
+    assert [citation.source_index for citation in result.citations] == [1]
+    assert persisted is not None
+    assert persisted.raw_model_content == raw_answer
+    assert persisted.citation_alignment_applied is True
 
 
 @pytest.mark.asyncio
@@ -419,6 +504,56 @@ async def test_stream_invalid_citation_resets_visible_answer_to_refusal(
     assert isinstance(done, chat_service.AnswerResult)
     assert done.assistant_message.is_refusal is True
     assert done.assistant_message.refusal_reason == "INVALID_MODEL_CITATIONS"
+
+
+@pytest.mark.asyncio
+async def test_stream_citation_alignment_emits_auditable_answer_reset(
+    session_factory,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_retrieve(*args, **kwargs):  # type: ignore[no-untyped-def]
+        return make_alignment_retrieval_result()
+
+    monkeypatch.setattr(chat_service, "retrieve", fake_retrieve)
+    llm = MisalignedCitationStreamLLMProvider("unused")
+    async with session_factory() as session:
+        knowledge_base = KnowledgeBase(
+            name="test-stream-citation-alignment",
+            embedding_model="local-hash-v1",
+            embedding_dimension=1024,
+        )
+        session.add(knowledge_base)
+        await session.commit()
+        events = [
+            event
+            async for event in chat_service.stream_answer_question(
+                session,
+                knowledge_base=knowledge_base,
+                question="费用产生后，一个月内的提交要求是什么？",
+                conversation_id=None,
+                top_k=5,
+                embedding_provider=LocalHashEmbeddingProvider(),
+                rerank_provider=None,
+                llm_provider=llm,
+                settings=make_settings(),
+            )
+        ]
+
+    reset = next(event for event in events if event.event == "answer_reset")
+    assert reset.data == {
+        "answer": "员工应在费用发生后的30个自然日内提交报销申请。[S1]",
+        "reason": "CITATION_ALIGNMENT",
+    }
+    assert [event.event for event in events][-3:] == [
+        "answer_reset",
+        "citation",
+        "done",
+    ]
+    done = events[-1].data
+    assert isinstance(done, chat_service.AnswerResult)
+    assert done.assistant_message.raw_model_content.endswith("[S2]")
+    assert done.assistant_message.citation_alignment_applied is True
+    assert done.citations[0].source_index == 1
 
 
 @pytest.mark.asyncio

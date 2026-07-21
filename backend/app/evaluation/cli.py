@@ -6,6 +6,8 @@ from pathlib import Path
 from uuid import UUID
 
 from app.core.config import get_settings
+from app.evaluation.answer_judging import LLMAnswerJudge
+from app.evaluation.answer_runner import run_answer_evaluation
 from app.evaluation.corpus import (
     inspect_markdown_corpus,
     validate_evidence_chunk_coverage,
@@ -16,17 +18,23 @@ from app.evaluation.dataset import (
     load_questions,
     validate_source_evidence,
 )
+from app.evaluation.models import EvaluationQuestion
 from app.evaluation.runner import (
     EvaluationApiError,
     prepare_knowledge_base,
     run_retrieval_evaluation,
 )
+from app.rag.llms import create_llm_provider
 from app.rag.retrieval import RetrievalMode
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATASET = PROJECT_ROOT / "data" / "evaluation" / "retrieval_questions.jsonl"
 DEFAULT_DOCUMENTS = PROJECT_ROOT / "data" / "samples"
 DEFAULT_RESULTS = PROJECT_ROOT / "evaluation-results"
+DEFAULT_ANSWER_DATASET = (
+    PROJECT_ROOT / "data" / "evaluation" / "v2" / "retrieval_questions_v2.jsonl"
+)
+DEFAULT_ANSWER_DOCUMENTS = PROJECT_ROOT / "data" / "evaluation" / "v2" / "documents"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,6 +77,30 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--output-dir", type=Path, default=DEFAULT_RESULTS)
     run.add_argument("--timeout", type=float, default=180.0)
     run.add_argument("--allow-unreviewed", action="store_true")
+
+    run_answers = subparsers.add_parser(
+        "run-answers",
+        help="run answer quality evaluation and write auditable artifacts",
+    )
+    run_answers.add_argument("--base-url", default="http://127.0.0.1:8000")
+    run_answers.add_argument("--knowledge-base-id", type=UUID, required=True)
+    run_answers.add_argument("--dataset", type=Path, default=DEFAULT_ANSWER_DATASET)
+    run_answers.add_argument(
+        "--documents-dir",
+        type=Path,
+        default=DEFAULT_ANSWER_DOCUMENTS,
+    )
+    run_answers.add_argument("--top-k", type=int, default=5)
+    run_answers.add_argument("--limit", type=int)
+    run_answers.add_argument("--correctness-threshold", type=float, default=0.8)
+    run_answers.add_argument(
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_RESULTS / "answer-quality",
+    )
+    run_answers.add_argument("--timeout", type=float, default=180.0)
+    run_answers.add_argument("--allow-unreviewed", action="store_true")
+    run_answers.add_argument("--confirm-paid-run", action="store_true")
     return parser
 
 
@@ -84,13 +116,11 @@ def main() -> None:
             )
             statistics = dataset_statistics(questions)
             if args.check_chunk_sizes:
-                statistics["chunk_evidence_coverage"] = (
-                    validate_evidence_chunk_coverage(
-                        questions,
-                        args.documents_dir,
-                        chunk_sizes=args.check_chunk_sizes,
-                        overlap_ratio=args.overlap_ratio,
-                    )
+                statistics["chunk_evidence_coverage"] = validate_evidence_chunk_coverage(
+                    questions,
+                    args.documents_dir,
+                    chunk_sizes=args.check_chunk_sizes,
+                    overlap_ratio=args.overlap_ratio,
                 )
             print(json.dumps(statistics, ensure_ascii=False, indent=2))
             return
@@ -105,8 +135,7 @@ def main() -> None:
         if args.command == "prepare":
             document_paths = sorted(args.documents_dir.glob("*.md"))
             name = args.name or (
-                "Retrieval Evaluation "
-                + datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+                "Retrieval Evaluation " + datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
             )
             knowledge_base_id = asyncio.run(
                 prepare_knowledge_base(
@@ -124,7 +153,7 @@ def main() -> None:
                 questions,
                 documents_directory=args.documents_dir,
             )
-            artifacts = asyncio.run(
+            retrieval_artifacts = asyncio.run(
                 run_retrieval_evaluation(
                     base_url=args.base_url,
                     knowledge_base_id=args.knowledge_base_id,
@@ -139,7 +168,50 @@ def main() -> None:
                     experiment_context=_experiment_context(),
                 )
             )
-            print(f"report={artifacts.report_path}")
+            print(f"report={retrieval_artifacts.report_path}")
+            return
+        if args.command == "run-answers":
+            all_questions = load_questions(args.dataset)
+            validate_source_evidence(
+                all_questions,
+                documents_directory=args.documents_dir,
+            )
+            if args.limit is not None and args.limit <= 0:
+                raise ValueError("Answer evaluation limit must be positive")
+            selected_questions = _select_answer_questions(
+                all_questions,
+                limit=args.limit,
+            )
+            settings = get_settings()
+            judge = LLMAnswerJudge(create_llm_provider(settings))
+            answer_artifacts = asyncio.run(
+                run_answer_evaluation(
+                    base_url=args.base_url,
+                    knowledge_base_id=args.knowledge_base_id,
+                    questions=selected_questions,
+                    dataset_path=args.dataset,
+                    dataset_question_count=len(all_questions),
+                    approved_question_count=sum(
+                        question.review_status.value == "approved" for question in all_questions
+                    ),
+                    top_k=args.top_k,
+                    correctness_threshold=args.correctness_threshold,
+                    output_root=args.output_dir,
+                    allow_unreviewed=args.allow_unreviewed,
+                    confirmed_paid_run=args.confirm_paid_run,
+                    timeout_seconds=args.timeout,
+                    judge=judge,
+                    judge_input_cost_per_million_tokens=(
+                        settings.llm_input_cost_per_million_tokens
+                    ),
+                    judge_output_cost_per_million_tokens=(
+                        settings.llm_output_cost_per_million_tokens
+                    ),
+                    cost_currency=settings.llm_cost_currency,
+                    experiment_context=_experiment_context(),
+                )
+            )
+            print(f"report={answer_artifacts.report_path}")
             return
     except (
         EvaluationDatasetError,
@@ -163,7 +235,32 @@ def _experiment_context() -> dict[str, object]:
         "rerank_model": settings.rerank_model,
         "retrieval_candidate_k": settings.retrieval_candidate_k,
         "retrieval_rrf_k": settings.retrieval_rrf_k,
+        "retrieval_mode": settings.retrieval_mode,
+        "retrieval_top_k": settings.retrieval_top_k,
+        "llm_provider": settings.llm_provider,
+        "llm_model": settings.llm_model,
+        "query_rewrite_enabled": settings.rag_query_rewrite_enabled,
     }
+
+
+def _select_answer_questions(
+    questions: list[EvaluationQuestion],
+    *,
+    limit: int | None,
+) -> list[EvaluationQuestion]:
+    if limit is None or limit >= len(questions):
+        return questions
+    selected = list(questions[:limit])
+    if limit < 2:
+        return selected
+
+    unanswerable = next(
+        (question for question in questions if question.answerable is False),
+        None,
+    )
+    if unanswerable is not None and all(question.id != unanswerable.id for question in selected):
+        selected[-1] = unanswerable
+    return selected
 
 
 if __name__ == "__main__":

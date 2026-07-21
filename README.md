@@ -2,9 +2,10 @@
 
 Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
 
-> 当前状态：M2.1 多轮查询改写与SSE流式回答。知识库CRUD、版本化摄取、来源感知分块、
-> 混合检索、可选Rerank、带引用回答、查询改写、流式输出和可重复评测已完成；当前数据驱动
-> 默认值为300/45分块与Hybrid检索。
+> 当前状态：M4异步摄取与检索缓存已完成。PDF、DOCX、XLSX、Markdown、HTML和公开静态网页
+> 会先形成可审计摄取任务，再由Celery Worker执行解析、Embedding和索引；任务支持进度、有限重试、
+> 手动恢复与原始文件保留。Search API已接入带知识库版本号的Redis缓存。5题PILOT只用于验证链路
+> 和暴露问题，不作为正式评测或简历指标。
 
 ## 项目目标
 
@@ -34,10 +35,12 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - `PATCH /api/v1/knowledge-bases/{id}`：更新知识库
 - `DELETE /api/v1/knowledge-bases/{id}`：删除知识库
 - `POST /api/v1/knowledge-bases/{id}/documents`：上传并解析文档
+- `POST /api/v1/knowledge-bases/{id}/web-pages`：抓取、保存并解析公开静态网页
 - `GET /api/v1/knowledge-bases/{id}/documents`：查询知识库文档列表
 - `GET /api/v1/documents/{id}`：查询文档及版本信息
 - `GET /api/v1/document-versions/{id}/content`：查看解析文本
 - `GET /api/v1/ingestion-jobs/{id}`：查询摄取任务状态
+- `POST /api/v1/ingestion-jobs/{id}/retry`：重新投递失败的摄取任务
 - `POST /api/v1/knowledge-bases/{id}/search`：执行向量、关键词、混合或Rerank检索
 - `POST /api/v1/knowledge-bases/{id}/chat`：生成带来源引用的RAG回答
 - `POST /api/v1/knowledge-bases/{id}/chat/stream`：以SSE事件流生成回答、引用和完成信息
@@ -62,14 +65,17 @@ Copy-Item .env.example .env
 确保Docker Desktop已经启动，然后运行：
 
 ```powershell
-docker compose up -d postgres redis
+docker compose up -d --build postgres redis worker
 docker compose ps
 ```
 
 当前本地端口：
 
 - PostgreSQL：`localhost:5432`
-- Redis：`localhost:6380`（避免与本机其他项目的Redis冲突）
+- Redis：`localhost:16380`（避免与本机其他项目及Windows保留端口冲突）
+
+`worker`在容器内使用Windows兼容的`solo`执行池，API仍在VS Code终端运行，因此无需再打开一个
+终端手动启动Celery。Redis DB 0用于应用数据和检索缓存，DB 1作为Broker，DB 2保存任务结果。
 
 停止基础设施：
 
@@ -99,6 +105,10 @@ python -m uvicorn app.main:app --reload
 - Swagger UI：<http://127.0.0.1:8000/docs>
 - ReDoc：<http://127.0.0.1:8000/redoc>
 
+默认`INGESTION_ASYNC_ENABLED=true`。上传接口返回HTTP 201时，`ingestion_job.status`通常为
+`PENDING`，前端应轮询`GET /api/v1/ingestion-jobs/{id}`，直到`COMPLETED`或`FAILED`。
+本地调试或自动化测试可以临时设置`INGESTION_ASYNC_ENABLED=false`，在请求内同步完成处理。
+
 ### 4. 运行真实数据库集成测试
 
 默认测试不会依赖正在运行的PostgreSQL。需要验证完整知识库CRUD链路时运行：
@@ -125,19 +135,50 @@ python -m alembic -c alembic.ini upgrade head
 
 ## 文档摄取
 
+异步主链路：
+
+```text
+API校验并保存不可变原文件 → 创建PENDING/QUEUED任务 → Redis Broker
+→ Celery Worker解析 → 分块与Embedding → PostgreSQL/pgvector索引
+→ 任务COMPLETED/100% → 递增知识库缓存版本
+```
+
+解析格式错误不会自动重试；Embedding或索引暂时性错误按指数退避有限重试。超过次数后保留
+`error_code`、`error_message`、执行次数和原文件，可通过重试接口再次投递。队列不可用时API返回
+HTTP 503及`job_id`，不会删除已经保存的文件和任务。
+
 当前支持：
 
 - PDF：使用PyMuPDF提取每页文本，暂不支持扫描件OCR。
 - DOCX：使用python-docx提取段落和表格。
+- XLSX：使用openpyxl只读解析工作表，保留工作表、行号和单元格坐标；不执行公式。
 - Markdown：支持UTF-8及UTF-8 BOM编码的`.md`和`.markdown`文件。
+- HTML：使用BeautifulSoup清除脚本、样式、导航等噪声，保留标题、段落、列表和表格结构。
+- 公开网页：后端抓取HTML快照并复用HTML解析链路，保存最终URL、抓取时间和原始快照哈希。
 
 上传限制和安全策略：
 
 - 默认最大文件大小为20 MB，可通过`MAX_UPLOAD_SIZE_MB`调整。
 - PDF和DOCX会检查文件签名及内部结构，不能只伪造扩展名。
+- DOCX和XLSX会检查OOXML内部结构、展开大小、文件数量和压缩比，降低压缩炸弹风险。
 - 原始文件名只用于展示，磁盘路径由知识库ID、文档ID和版本号生成。
 - 每次上传保存SHA-256，不覆盖原始文件。
 - 解析失败时保留原始文件、任务状态、错误代码和错误信息。
+- 网页只允许HTTP/HTTPS及80/443端口；请求前解析DNS并阻止内网、回环、链路本地、保留地址，
+  每次重定向都会重新校验目标，同时限制超时、重定向次数、HTML类型和响应大小。
+
+抓取公开静态网页示例：
+
+```http
+POST /api/v1/knowledge-bases/{knowledge_base_id}/web-pages
+Content-Type: application/json
+
+{
+  "url": "https://example.com/public-policy.html"
+}
+```
+
+网页抓取不会执行JavaScript，不适用于必须登录、依赖浏览器渲染或需要验证码的页面。
 
 详细流程见[文档摄取设计](docs/document-ingestion.md)。
 
@@ -218,14 +259,16 @@ RETRIEVAL_MODE=hybrid
 
 - 最终候选未达到对应的向量、关键词或Rerank阈值时，在调用LLM前直接拒答。
 - LLM回答没有有效`[Sx]`引用或引用不存在的来源时，降级为拒答。
+- 对只有一个引用且存在显著更强直接证据的回答执行确定性引用对齐；原始模型答案和是否修正均留痕，
+  多引用回答不会自动修改。
 - 文档内容在提示词中被标记为不可信数据，不能覆盖系统指令。
 - 引用保存文档位置、正文及向量、关键词、RRF、Rerank分数和排名快照。
 - 价格不硬编码；只有配置当前模型的输入、输出Token单价后才估算成本。
 - 首轮问题直接检索；后续问题默认先改写为独立问题，原问题仍用于最终回答。
 - `messages.content`保存原问题，`messages.retrieval_query`保存实际检索问题，两类模型调用分别审计。
 - 查询改写失败时记录失败调用并回退原问题，不因辅助步骤故障中断整个问答。
-- SSE接口输出`status`、`delta`、`citation`、`done`和结构化`error`事件；引用校验失败时额外
-  输出`answer_reset`，要求客户端丢弃已展示的无效文本并替换为拒答。
+- SSE接口输出`status`、`delta`、`citation`、`done`和结构化`error`事件；引用校验失败或最终引用
+  发生确定性对齐时额外输出`answer_reset`，要求客户端以最终可审计答案替换已展示文本。
 - 流式回答完整结束并通过引用校验后才保存助手消息；中途失败不会写入半截回答。
 
 百炼OpenAI兼容配置示例已写入`.env.example`。真实模型首次验收必须新建知识库并重新上传
@@ -282,6 +325,31 @@ V2正式实验最终结果：
 
 如果本地`.env`仍使用旧参数，请改为`CHUNK_SIZE=300`、`CHUNK_OVERLAP=45`和`RETRIEVAL_MODE=hybrid`。
 改变分块参数只影响之后摄取的新文档；已有索引需要重新上传或执行后续重建功能。
+
+## 回答质量评测
+
+回答评测复用已审批V2题集，通过Chat API记录原始答案、拒答、引用、端到端延迟、Token和成本。
+程序确定性计算引用准确率、引用召回率和拒答率；结构化LLM Judge对照人工参考答案和实际引用，
+输出回答正确性与忠实度分数及理由。Judge失败不会被填充为默认高分。
+
+为了避免误消耗百炼额度，运行命令必须显式添加`--confirm-paid-run`。推荐先执行包含4道可回答题和
+1道无答案题的单终端试跑：
+
+```powershell
+.\scripts\run-answer-pilot.ps1 `
+  -KnowledgeBaseId <V2知识库UUID> `
+  -ConfirmPaidRun
+```
+
+5题子集报告固定标记为`PILOT`；只有完整50题、题集全部通过人工审批时才能生成`OFFICIAL`报告。
+
+2026-07-21真实PILOT使用4道可回答题和1道无答案题完成链路验收：请求与Judge调用全部成功，当前
+5题上的回答正确率、平均忠实度、引用准确率、引用召回率、拒答准确率和无答案拒答率均为100%，
+平均/P95响应时间为3838.8/5513 ms。回答模型使用7557 Token，Judge使用2800 Token。由于本次未配置
+模型单价，报告中的货币成本为0只表示“未估算”，不能解释为免费。`expense-001`的原始答案错误引用
+`[S3]`，系统通过有阈值的确定性单引用对齐修正为`[S1]`并保存原始输出，因此这组满分不能理解为模型
+5题原生零错误，也不能作为正式或简历指标。详见[人工分析](evaluation-results/answer-quality/20260721T082201_447782Z/analysis.md)
+和[回答质量评测设计](docs/answer-evaluation.md)。
 
 ## 开发记录
 

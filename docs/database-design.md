@@ -55,11 +55,14 @@
 | `parser_name` | VARCHAR(100) | 实际使用的解析器 |
 | `page_count` | INTEGER | PDF页数，其他格式可空 |
 | `character_count` | INTEGER | 解析文本字符数 |
+| `source_map` | JSONB | 解析文本字符范围到页码、工作表、行号或标题路径的映射 |
+| `source_url` | VARCHAR(2048) | 网页摄取的最终公开URL；普通文件为空 |
+| `source_fetched_at` | TIMESTAMPTZ | 网页HTML快照的抓取时间；普通文件为空 |
 | `created_at` | TIMESTAMPTZ | 版本创建时间 |
 
 ## ingestion_jobs
 
-记录文档解析执行现场。当前MVP在上传请求中同步完成解析，后续切换到Celery时保持同一状态模型。
+记录异步文档解析和索引的执行现场。API只创建任务并投递，Celery Worker负责更新进度和最终状态。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -68,6 +71,11 @@
 | `status` | VARCHAR(20) | `PENDING/RUNNING/COMPLETED/FAILED` |
 | `error_code` | VARCHAR(100) | 稳定的结构化错误代码 |
 | `error_message` | VARCHAR(1000) | 不包含密钥的错误说明 |
+| `celery_task_id` | VARCHAR(255) | Broker任务ID，用于关联异步执行 |
+| `stage` | VARCHAR(50) | `QUEUED/PARSING/INDEXING/RETRYING/COMPLETED/FAILED` |
+| `progress_percent` | INTEGER | 0到100的粗粒度阶段进度 |
+| `attempt_count` | INTEGER | Worker实际开始处理的次数 |
+| `retryable` | BOOLEAN | 最近错误是否属于可自动重试类型 |
 | `started_at` | TIMESTAMPTZ | 解析开始时间 |
 | `completed_at` | TIMESTAMPTZ | 完成或失败时间 |
 | `created_at` | TIMESTAMPTZ | 任务创建时间 |
@@ -128,6 +136,8 @@ knowledge_bases
 | `messages.role` | VARCHAR(20) | `USER`或`ASSISTANT` |
 | `messages.turn_index` | INTEGER | 会话内轮次号，同轮用户消息和助手消息共享 |
 | `messages.content` | TEXT | 问题、回答或拒答文案 |
+| `messages.raw_model_content` | TEXT | 可空；最终回答被拒答或确定性引用对齐修改时，保存原始模型正文供审计 |
+| `messages.citation_alignment_applied` | BOOLEAN | 是否对单引用执行过确定性证据对齐 |
 | `messages.retrieval_query` | TEXT | 用户原问题改写后实际用于检索的查询；助手消息为空 |
 | `messages.is_refusal` | BOOLEAN | 是否为系统拒答 |
 | `messages.refusal_reason` | VARCHAR(100) | 可统计的拒答原因代码 |
@@ -136,6 +146,8 @@ knowledge_bases
 
 `conversation_id + turn_index + role`具有唯一约束。继续已有会话时先锁定会话行再分配轮次，
 避免并发问题获得相同轮次；查询时按轮次及角色排序，不依赖数据库时间戳精度。
+`raw_model_content`不会替代对外答案：`content`始终保存最终生效内容；当两者不同时，API同时返回
+原始答案和`citation_alignment_applied`，使评测与人工复核可以区分模型原生输出和系统后处理结果。
 
 ## message_citations
 

@@ -23,6 +23,7 @@ from app.rag.answering import (
     REFUSAL_ANSWER,
     ContextSource,
     HistoryMessage,
+    align_single_citation_by_support,
     assemble_context,
     build_answer_messages,
     build_query_rewrite_messages,
@@ -200,12 +201,16 @@ async def stream_answer_question(
         latency_ms=_elapsed_ms(started_at),
         settings=settings,
     )
-    if result.assistant_message.is_refusal and completion.content != REFUSAL_ANSWER:
+    if result.assistant_message.content != completion.content:
         yield AnswerStreamEvent(
             "answer_reset",
             {
                 "answer": result.assistant_message.content,
-                "reason": result.assistant_message.refusal_reason,
+                "reason": (
+                    "CITATION_ALIGNMENT"
+                    if result.assistant_message.citation_alignment_applied
+                    else result.assistant_message.refusal_reason
+                ),
             },
         )
     for citation in result.citations:
@@ -279,9 +284,7 @@ async def _prepare_generation(
         query=retrieval_query,
         mode=mode,
         query_embedding=query_embedding,
-        embedding_model=(
-            embedding_provider.model_name if embedding_provider is not None else None
-        ),
+        embedding_model=(embedding_provider.model_name if embedding_provider is not None else None),
         top_k=top_k,
         candidate_k=settings.retrieval_candidate_k,
         rrf_k=settings.retrieval_rrf_k,
@@ -349,8 +352,12 @@ async def _persist_generated_answer(
     latency_ms: int,
     settings: Settings,
 ) -> AnswerResult:
-    validation = validate_answer_citations(
+    alignment = align_single_citation_by_support(
         completion.content,
+        sources=prepared.context,
+    )
+    validation = validate_answer_citations(
+        alignment.answer,
         available_source_indices={source.source_index for source in prepared.context},
     )
     if not validation.is_valid:
@@ -364,20 +371,18 @@ async def _persist_generated_answer(
         cited_sources: tuple[ContextSource, ...] = ()
     else:
         reason = None
-        answer = completion.content
+        answer = alignment.answer
         is_refusal = False
-        sources_by_index = {
-            source.source_index: source for source in prepared.context
-        }
-        cited_sources = tuple(
-            sources_by_index[index] for index in validation.cited_indices
-        )
+        sources_by_index = {source.source_index: source for source in prepared.context}
+        cited_sources = tuple(sources_by_index[index] for index in validation.cited_indices)
 
     assistant_message = Message(
         conversation_id=prepared.conversation.id,
         role=MessageRole.ASSISTANT,
         turn_index=prepared.turn_index,
         content=answer,
+        raw_model_content=(completion.content if answer != completion.content else None),
+        citation_alignment_applied=alignment.applied,
         is_refusal=is_refusal,
         refusal_reason=reason,
         retrieval_mode=prepared.retrieval.mode.value,
@@ -455,9 +460,7 @@ async def list_conversation_messages(
         .order_by(ModelCallLog.created_at)
     )
     calls_by_message = {
-        call.message_id: call
-        for call in call_rows.all()
-        if call.message_id is not None
+        call.message_id: call for call in call_rows.all() if call.message_id is not None
     }
     return [
         ConversationMessageResult(
@@ -487,16 +490,12 @@ async def _get_or_create_conversation(
         return conversation
 
     existing_conversation = await session.scalar(
-        select(Conversation)
-        .where(Conversation.id == conversation_id)
-        .with_for_update()
+        select(Conversation).where(Conversation.id == conversation_id).with_for_update()
     )
     if existing_conversation is None:
         raise ConversationNotFoundError("Conversation not found")
     if existing_conversation.knowledge_base_id != knowledge_base_id:
-        raise ConversationScopeError(
-            "Conversation does not belong to the requested knowledge base"
-        )
+        raise ConversationScopeError("Conversation does not belong to the requested knowledge base")
     return existing_conversation
 
 
@@ -755,9 +754,7 @@ def _failed_model_call(
             else Decimal("0")
         ),
         cost_currency=settings.llm_cost_currency,
-        provider_request_id=(
-            completion.provider_request_id if completion is not None else None
-        ),
+        provider_request_id=(completion.provider_request_id if completion is not None else None),
         error_code=error_code,
         error_message=error_message[:1000],
     )
@@ -765,10 +762,8 @@ def _failed_model_call(
 
 def _estimate_cost(completion: LLMCompletion, *, settings: Settings) -> Decimal:
     raw_cost = (
-        Decimal(completion.input_tokens)
-        * settings.llm_input_cost_per_million_tokens
-        + Decimal(completion.output_tokens)
-        * settings.llm_output_cost_per_million_tokens
+        Decimal(completion.input_tokens) * settings.llm_input_cost_per_million_tokens
+        + Decimal(completion.output_tokens) * settings.llm_output_cost_per_million_tokens
     ) / Decimal(1_000_000)
     return raw_cost.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
 

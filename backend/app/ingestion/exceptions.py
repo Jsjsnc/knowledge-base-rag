@@ -24,9 +24,29 @@ class EmptyDocumentError(DocumentParseError):
     code = "EMPTY_DOCUMENT"
 
 
+class InvalidWebPageUrlError(IngestionError):
+    code = "INVALID_WEB_PAGE_URL"
+
+
+class WebPageFetchError(IngestionError):
+    code = "WEB_PAGE_FETCH_ERROR"
+
+
+class WebPageTooLargeError(FileTooLargeError):
+    code = "WEB_PAGE_TOO_LARGE"
+
+
+class UnsupportedWebContentTypeError(IngestionError):
+    code = "UNSUPPORTED_WEB_CONTENT_TYPE"
+
+
 class EmbeddingProviderError(IngestionError):
     code = "EMBEDDING_PROVIDER_ERROR"
 
 
 class IndexingError(IngestionError):
     code = "INDEXING_ERROR"
+
+
+class TaskQueueError(IngestionError):
+    code = "TASK_QUEUE_UNAVAILABLE"

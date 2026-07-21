@@ -7,6 +7,7 @@ import pymupdf
 import pytest
 from docx import Document as WordDocument
 from fastapi import UploadFile
+from openpyxl import Workbook
 from starlette.datastructures import Headers
 
 from app.ingestion.exceptions import (
@@ -63,6 +64,52 @@ def test_parse_docx_paragraphs_and_tables(tmp_path: Path) -> None:
     assert parsed.source_spans
 
 
+def test_parse_xlsx_preserves_sheet_rows_and_cell_coordinates(tmp_path: Path) -> None:
+    path = tmp_path / "expense-rules.xlsx"
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "报销标准"
+    worksheet.append(["费用类型", "限额", "说明"])
+    worksheet.append(["住宿", 500, "每人每天"])
+    worksheet["B3"] = "=B2*2"
+    workbook.save(path)
+    workbook.close()
+
+    parsed = parse_document(path, ".xlsx")
+
+    assert parsed.parser_name == "openpyxl-read-only"
+    assert "工作表：报销标准" in parsed.text
+    assert "A2=住宿" in parsed.text
+    assert "B2=500" in parsed.text
+    assert "B3=B2*2" in parsed.text
+    assert parsed.source_spans[-1].heading_path == ("报销标准", "第3行")
+
+
+def test_parse_html_removes_navigation_and_scripts_but_keeps_structure(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "policy.html"
+    path.write_text(
+        """<!doctype html>
+<html><head><title>费用制度</title><script>secret()</script></head>
+<body><nav>首页 导航</nav><main><h1>报销规则</h1>
+<p>单笔超过100元必须提供发票。</p>
+<table><tr><th>类型</th><th>限额</th></tr><tr><td>住宿</td><td>500元</td></tr></table>
+</main><footer>版权信息</footer></body></html>""",
+        encoding="utf-8",
+    )
+
+    parsed = parse_document(path, ".html", "text/html; charset=utf-8")
+
+    assert parsed.parser_name == "beautifulsoup-html"
+    assert "单笔超过100元必须提供发票" in parsed.text
+    assert "类型\t限额" in parsed.text
+    assert "住宿\t500元" in parsed.text
+    assert "secret" not in parsed.text
+    assert "首页 导航" not in parsed.text
+    assert parsed.source_spans[0].heading_path == ("费用制度", "报销规则")
+
+
 @pytest.mark.asyncio
 async def test_storage_uses_generated_path_and_hash(tmp_path: Path) -> None:
     content = b"# Public Policy\n\nSynthetic content."
@@ -116,6 +163,19 @@ async def test_storage_rejects_oversized_file(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_storage_rejects_fake_pdf(tmp_path: Path) -> None:
     upload = UploadFile(file=BytesIO(b"not a pdf"), filename="policy.pdf")
+
+    with pytest.raises(InvalidFileContentError):
+        await FileStorage(tmp_path, max_size_mb=1).save_upload(
+            upload,
+            knowledge_base_id=uuid4(),
+            document_id=uuid4(),
+            version_number=1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_storage_rejects_fake_xlsx(tmp_path: Path) -> None:
+    upload = UploadFile(file=BytesIO(b"not an xlsx"), filename="policy.xlsx")
 
     with pytest.raises(InvalidFileContentError):
         await FileStorage(tmp_path, max_size_mb=1).save_upload(

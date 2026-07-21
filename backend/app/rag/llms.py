@@ -100,9 +100,7 @@ class OpenAICompatibleLLMProvider:
             usage = body.get("usage", {})
             input_tokens = int(usage.get("prompt_tokens", 0))
             output_tokens = int(usage.get("completion_tokens", 0))
-            total_tokens = int(
-                usage.get("total_tokens", input_tokens + output_tokens)
-            )
+            total_tokens = int(usage.get("total_tokens", input_tokens + output_tokens))
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise LLMProviderError("LLM service returned an invalid response") from error
 
@@ -205,8 +203,7 @@ class OpenAICompatibleLLMProvider:
         return {
             "model": self.model_name,
             "messages": [
-                {"role": message.role, "content": message.content}
-                for message in messages
+                {"role": message.role, "content": message.content} for message in messages
             ],
             "temperature": self.temperature,
             "stream": stream,

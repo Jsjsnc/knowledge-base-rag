@@ -102,9 +102,7 @@ async def keyword_search(
     simple_config: ColumnElement[str] = literal_column("'simple'::regconfig")
     search_vector = func.to_tsvector(simple_config, DocumentChunk.search_tokens)
     ts_query = func.to_tsquery(simple_config, query_text)
-    keyword_rank = func.ts_rank_cd(search_vector, ts_query, 32).label(
-        "keyword_rank"
-    )
+    keyword_rank = func.ts_rank_cd(search_vector, ts_query, 32).label("keyword_rank")
     statement = (
         select(DocumentChunk, DocumentVersion, Document, keyword_rank)
         .join(
@@ -272,10 +270,7 @@ def is_result_relevant(
         return result.rerank_score >= min_rerank_score
     return bool(
         (result.vector_score is not None and result.vector_score >= min_vector_score)
-        or (
-            result.keyword_score is not None
-            and result.keyword_score >= min_keyword_score
-        )
+        or (result.keyword_score is not None and result.keyword_score >= min_keyword_score)
     )
 
 
