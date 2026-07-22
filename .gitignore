@@ -32,6 +32,7 @@ logs/
 uploads/
 storage/
 tmp/
+.demo/
 
 # Evaluation runs are generated locally. Commit only deliberately selected reports.
 evaluation-results/*

@@ -1,28 +1,94 @@
 # Knowledge Base RAG
 
-Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统。项目将实现多格式文档摄取、混合检索、Rerank、带原文引用的回答、无答案拒答、多轮会话、权限管理和可量化评测。
+一个面向企业文档的可部署、可解释、可评测RAG系统：从多格式摄取、异步索引和权限感知混合检索，
+到SSE流式引用回答、无答案拒答、会话审计和真实实验报告，形成完整工程闭环。
 
-> 当前状态：M6.6生产展示部署已完成。Vue工作台已覆盖文档摄取、可解释检索、带引用问答和
-> 评测证据展示，支持SSE流式输出、会话恢复与删除、查询改写、拒答、引用原文展开、模型调用审计
-> 及实验方案对比。FastAPI、Celery和Vue/Nginx已经支持Docker Compose一键启动，桌面端与移动端
-> 均已通过容器化真实链路验收。5题PILOT、`local_demo`输出及页面单次耗时只用于验证链路和暴露问题，
-> 不作为正式评测或简历指标。
+> 当前状态：M6.7求职展示交付包已完成。六服务Docker Compose、Vue工作台、真实评测证据、架构图、
+> 演示数据脚本、产品截图、录屏脚本和面试提纲均已落地。5题PILOT、`local_demo`输出及页面单次耗时
+> 只用于验证链路和暴露问题，不作为正式评测或简历指标。
 
-## 项目目标
+[系统架构](docs/architecture.md) · [演示指南](docs/demo-guide.md) ·
+[面试讲解](docs/interview-guide.md) · [部署说明](docs/deployment.md) ·
+[公开检查清单](docs/public-release-checklist.md) · [开发记录](docs/development-log.md)
 
-- 构建完整、可解释的 RAG 工程流程，而不是简单封装模型 API。
-- 使用公开或合成数据完成可复现评测，所有展示指标来自实际测试。
-- 支持本地开发、Docker Compose 部署和 Linux 环境运行。
-- 通过统一接口接入可替换的 LLM、Embedding 和 Rerank 服务。
+## 核心亮点
 
-## 计划技术栈
+- **完整RAG链路**：文档校验、不可变版本、解析、分块、Embedding、向量/关键词召回、RRF、可选Rerank、
+  阈值拒答、上下文组装、生成与引用校验均有明确实现和测试。
+- **可解释且可审计**：页面展示Vector、Keyword、Fusion和Rerank阶段分数；消息保存检索问题、引用快照、
+  Token、耗时、成本状态和失败现场。
+- **企业权限边界**：JWT认证、Owner/Editor/Viewer角色、受限文档显式授权，以及权限感知的检索和缓存键。
+- **异步工程能力**：Celery通过Redis Broker执行文档摄取，数据库记录阶段、进度、重试次数和结构化错误；
+  Redis缓存故障时检索fail-open回数据库。
+- **真实效果评测**：10份合成长制度、50道人工审批问题、3种分块和4种检索模式，保留配置、逐题原始结果、
+  汇总与人工分析，不预先编造指标。
+- **可替换模型接口**：LLM、Embedding和Rerank通过小型Provider协议接入；测试使用确定性替身，不绑定单一厂商。
 
-- 后端：Python 3.11、FastAPI、SQLAlchemy 2、Alembic
-- 前端：Vue 3、TypeScript、Vite
-- 数据：PostgreSQL、pgvector、Redis
-- 异步任务：Celery
-- 测试：pytest、Vitest
-- 部署：Docker Compose、Nginx
+## 真实评测结果
+
+以下是V2正式检索实验，可追溯到[模式对比原始证据](evaluation-results/v2-mode-comparison/20260720T125634_241951Z/analysis.md)：
+
+| Hybrid Hit@1 | MRR | Top 3 Recall | Hybrid平均延迟 |
+|---:|---:|---:|---:|
+| **93.33%** | **0.9630** | **100.00%** | **760 ms** |
+
+- 300/45分块在同一题集上的Hit@1与MRR最高，因此成为当前语料默认值。
+- Rerank使Hit@1下降`2.22`个百分点，平均延迟增加约`678 ms`并消耗`252336` Token，因此保留能力但不默认启用。
+- 回答质量目前只有`5/50`题PILOT，虽然试跑样本全部通过，也不能外推或写入简历；模型单价未配置时
+  成本为“未估算”，不表示免费。
+
+## 产品截图
+
+| 可解释检索实验室 | 带原文引用的问答 |
+|---|---|
+| ![检索实验室](docs/assets/screenshots/retrieval.png) | ![可信问答工作台](docs/assets/screenshots/assistant.png) |
+
+| 真实评测证据 | 390×844移动端响应式布局 |
+|---|---|
+| ![效果评测](docs/assets/screenshots/evaluations.png) | ![390×844移动端评测页](docs/assets/screenshots/mobile-evaluations.png) |
+
+问答截图使用`local_demo + keyword`生成可重复展示会话，没有调用外部模型，也不是回答质量评测；检索截图
+同样只执行PostgreSQL关键词检索。上表中的正式指标来自已经提交的百炼V2评测原始产物。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    browser["Browser"] --> web["Vue 3 + Nginx"]
+    web --> api["FastAPI · JWT · REST · SSE"]
+    api --> db[("PostgreSQL + pgvector")]
+    api --> redis[("Redis · Cache · Broker")]
+    redis --> worker["Celery Worker"]
+    worker --> db
+    api --> providers["LLM · Embedding · Rerank Providers"]
+    worker --> providers
+```
+
+完整的总体架构、摄取与问答数据流、核心ER图和Compose启动时序见
+[系统架构与关键流程](docs/architecture.md)。
+
+## 一键运行
+
+复制配置并替换数据库密码、JWT Secret和需要使用的模型密钥：
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d --build
+docker compose ps -a
+```
+
+浏览器访问<http://127.0.0.1:8080>，Swagger访问<http://127.0.0.1:8080/docs>。`migrate`容器
+`Exited (0)`表示迁移已成功，其余5个常驻服务应达到健康状态。演示数据准备和清理命令见
+[公开演示指南](docs/demo-guide.md)。
+
+## 技术栈
+
+- 后端：Python 3.11、FastAPI、SQLAlchemy 2、Alembic、Pydantic
+- RAG：显式服务层、可替换Provider、PostgreSQL全文检索、pgvector、RRF、可选Rerank
+- 前端：Vue 3、TypeScript、Vite、Pinia、Vue Router
+- 数据与任务：PostgreSQL 16、pgvector、Redis 7、Celery
+- 测试：pytest、PostgreSQL/pgvector集成测试、Vitest、Ruff、mypy
+- 部署：Docker Compose、Nginx、非root应用容器、健康检查与命名卷
 
 ## 当前可用接口
 
@@ -75,22 +141,6 @@ Knowledge Base RAG 是一个面向企业文档的智能知识库与问答系统�
 - 50题正式检索评测、四模式指标切换、分块消融、回答质量PILOT和工程决策展示。
 - 数据集哈希、实验参数、样本边界、Rerank净效果和未配置模型单价等证据边界提示。
 - 后端就绪状态、加载/空数据/失败状态及桌面与移动端响应式布局。
-
-## Docker 一键展示
-
-复制配置并替换数据库密码、JWT Secret和需要使用的模型密钥：
-
-```powershell
-Copy-Item .env.example .env
-docker compose up -d --build
-docker compose ps -a
-```
-
-浏览器访问<http://127.0.0.1:8080>，Swagger访问<http://127.0.0.1:8080/docs>。`migrate`容器
-`Exited (0)`表示数据库迁移已成功；PostgreSQL、Redis、API、Worker和前端是常驻服务。Nginx统一代理
-`/api`与SSE并处理Vue深链接回退，FastAPI和Celery使用非root用户运行，上传文件保存在共享命名卷中。
-完整服务划分、离线演示配置、数据持久化、安全边界和排错方法见
-[Docker Compose部署说明](docs/deployment.md)。
 
 ## 本地开发
 
