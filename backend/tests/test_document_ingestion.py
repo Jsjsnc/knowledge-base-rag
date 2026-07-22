@@ -1,22 +1,42 @@
+import base64
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
-import pymupdf
 import pytest
 from docx import Document as WordDocument
 from fastapi import UploadFile
 from openpyxl import Workbook
+from pypdf import PdfReader, PdfWriter
 from starlette.datastructures import Headers
 
 from app.ingestion.exceptions import (
+    DocumentParseError,
     FileTooLargeError,
     InvalidFileContentError,
     UnsupportedFileTypeError,
 )
 from app.ingestion.parsers import parse_document
 from app.ingestion.storage import FileStorage
+
+PDF_FIXTURE_BASE64 = """
+JVBERi0xLjcKJcK1wrYKJSBXcml0dGVuIGJ5IE11UERGIDEuMjkuMAoKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cv
+UGFnZXMgMiAwIFIvSW5mbzw8L1Byb2R1Y2VyKE11UERGIDEuMjkuMCk+Pj4+CmVuZG9iagoKMiAwIG9iago8PC9U
+eXBlL1BhZ2VzL0NvdW50IDEvS2lkc1s0IDAgUl0+PgplbmRvYmoKCjMgMCBvYmoKPDwvRm9udDw8L2hlbHYgNSAw
+IFI+Pj4+CmVuZG9iagoKNCAwIG9iago8PC9UeXBlL1BhZ2UvTWVkaWFCb3hbMCAwIDU5NSA4NDJdL1JvdGF0ZSAw
+L1Jlc291cmNlcyAzIDAgUi9QYXJlbnQgMiAwIFIvQ29udGVudHNbNiAwIFJdPj4KZW5kb2JqCgo1IDAgb2JqCjw8
+L1R5cGUvRm9udC9TdWJ0eXBlL1R5cGUxL0Jhc2VGb250L0hlbHZldGljYS9FbmNvZGluZy9XaW5BbnNpRW5jb2Rp
+bmc+PgplbmRvYmoKCjYgMCBvYmoKPDwvTGVuZ3RoIDEwNy9GaWx0ZXIvRmxhdGVEZWNvZGU+PgpzdHJlYW0KeNod
+i7EKAkEMRPt8Rf7AZNfMuCAWBzZ2QrrjKtnDQgsbv98gA8MbeCMfWVJcreLKpqRpvuXwnK+vumvuup6PwRMNgcmO
+aFa844GBzlGrIegMjD/1ZnDM6lE+yiyvXvOy5U2uKXf5AQlqGnYKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDcK
+MDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDQyIDAwMDAwIG4gCjAwMDAwMDAxMjAgMDAwMDAgbiAKMDAwMDAw
+MDE3MiAwMDAwMCBuIAowMDAwMDAwMjEzIDAwMDAwIG4gCjAwMDAwMDAzMjAgMDAwMDAgbiAKMDAwMDAwMDQwOSAw
+MDAwMCBuIAoKdHJhaWxlcgo8PC9TaXplIDcvUm9vdCAxIDAgUi9JRFs8QzI5MDcxMzFDM0I1QzI5QjJCNzhDMzlC
+QzJBREMzQjQ+PDQ2NTE4Rjk5QkMxMkQ4Q0FDRERFNzE2OTlEMTI4OTdCPl0+PgpzdGFydHhyZWYKNTg1CiUlRU9G
+Cg==
+"""
+PDF_FIXTURE = base64.b64decode("".join(PDF_FIXTURE_BASE64.split()))
 
 
 def test_parse_markdown(tmp_path: Path) -> None:
@@ -33,18 +53,27 @@ def test_parse_markdown(tmp_path: Path) -> None:
 
 def test_parse_pdf(tmp_path: Path) -> None:
     path = tmp_path / "policy.pdf"
-    pdf = pymupdf.open()
-    page = pdf.new_page()
-    page.insert_text((72, 72), "Expense policy requires an invoice.")
-    pdf.save(path)
-    pdf.close()
+    path.write_bytes(PDF_FIXTURE)
 
     parsed = parse_document(path, ".pdf")
 
-    assert parsed.parser_name == "pymupdf"
+    assert parsed.parser_name == "pypdf"
     assert "Expense policy requires an invoice" in parsed.text
     assert parsed.page_count == 1
     assert parsed.source_spans[0].page_number == 1
+
+
+def test_parse_pdf_rejects_encrypted_files(tmp_path: Path) -> None:
+    path = tmp_path / "encrypted.pdf"
+    reader = PdfReader(BytesIO(PDF_FIXTURE))
+    writer = PdfWriter()
+    writer.append_pages_from_reader(reader)
+    writer.encrypt("test-only-password")
+    with path.open("wb") as output:
+        writer.write(output)
+
+    with pytest.raises(DocumentParseError, match="Failed to parse .pdf document"):
+        parse_document(path, ".pdf")
 
 
 def test_parse_docx_paragraphs_and_tables(tmp_path: Path) -> None:

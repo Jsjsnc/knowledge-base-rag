@@ -8,9 +8,9 @@ WORKDIR /app
 
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 
-COPY backend/pyproject.toml ./pyproject.toml
+COPY backend/pyproject.toml backend/requirements.lock ./
 COPY backend/app ./app
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --constraint requirements.lock .
 
 COPY backend/alembic.ini ./alembic.ini
 COPY backend/alembic ./alembic

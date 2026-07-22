@@ -86,10 +86,22 @@ PostgreSQL、Redis和上传文件分别保存在`postgres_data`、`redis_data`�
 - `.env`、上传文件、虚拟环境和前端依赖不会进入Git或Docker构建上下文。
 - 当前Nginx只提供HTTP，适合本地与面试演示。公网部署必须在云负载均衡或反向代理层配置HTTPS、
   域名、访问日志轮转和安全响应头。
+
 - 当前API使用单个Uvicorn进程，适合作品集MVP。只有在完成并发压测后才应调整进程数和资源配额。
 - Worker使用`solo`池保证Windows Docker Desktop演示一致性；Linux生产环境可根据任务负载改用prefork。
 - 模型密钥仍通过环境变量注入。Compose不会把`.env`复制进镜像，但拥有Docker权限的管理员可以查看
   容器环境，因此共享服务器仍需使用Secret管理方案。
+
+## 依赖复现与发布预检
+
+- 后端Docker镜像使用`backend/requirements.lock`作为约束文件安装`pyproject.toml`中的生产依赖；
+  更新依赖后必须重新运行测试和镜像构建，再更新约束文件中的已验收版本。
+- 前端镜像固定使用`package-lock.json`和`npm ci`，不在生产构建中执行会改写锁文件的`npm install`。
+- 发布前从仓库根目录运行`.\scripts\release-check.ps1`。脚本只执行本地扫描、测试和配置校验，
+  不会触发LLM、Embedding或Rerank调用。
+- GitHub Actions从全新Checkout安装锁定依赖并重复后端、前端和Compose校验，避免只在开发机环境通过。
+- 直接依赖、容器和模型服务的许可边界记录在`THIRD_PARTY_NOTICES.md`；商业部署前仍应对实际镜像
+  重新生成完整软件物料清单并按使用场景复核。
 
 ## 常见问题
 

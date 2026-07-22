@@ -1,0 +1,65 @@
+Knowledge Base RAG Portfolio License v1.0
+
+Copyright (c) 2026 The Knowledge Base RAG Author
+All rights reserved.
+
+This repository is source-available for portfolio review and learning. It is not
+licensed as open-source software under an OSI-approved license.
+
+1. Permitted use
+
+You may view, clone, run, and study this repository for personal, non-commercial
+learning, technical evaluation, and recruitment review. You may create a private
+fork for those purposes. Any permitted copy must retain this license and the
+original copyright notice.
+
+2. Prohibited use without prior written permission
+
+You may not:
+
+- use this repository or a substantial derivative for commercial products,
+  paid services, consulting delivery, or internal production systems;
+- submit this repository, its reports, screenshots, data, or a substantial
+  derivative as your own job-seeking portfolio, academic assignment, thesis,
+  competition entry, training deliverable, or certification project;
+- claim authorship of work you did not create, remove attribution, or conceal
+  the origin of the repository;
+- publicly redistribute a modified copy in a way that suggests it is the
+  original project or an official release;
+- use any included name, logo, screenshot, or project identity to imply
+  endorsement by the author.
+
+3. Contributions
+
+Unless a separate written agreement says otherwise, a submitted contribution
+grants the author a perpetual, worldwide, non-exclusive, royalty-free right to
+use, modify, and redistribute that contribution as part of this project. A
+contributor retains copyright in their own contribution.
+
+4. No warranty
+
+THE SOFTWARE, DOCUMENTATION, AND DATA ARE PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, SECURITY, AND
+NON-INFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES,
+OR OTHER LIABILITY ARISING FROM USE OF THIS REPOSITORY.
+
+5. Additional permission
+
+For commercial use, teaching redistribution, publication, or any use not
+clearly permitted above, request written permission from the author through the
+repository's contact channel.
+
+---
+
+Knowledge Base RAG 作品集许可协议 v1.0
+
+版权所有 (c) 2026 Knowledge Base RAG 项目作者。保留所有权利。
+
+本仓库以“源码可见”方式公开，仅用于个人非商业学习、技术评审和招聘审阅，不属于采用OSI认可
+许可证的开源软件。未经作者事先书面许可，不得将本项目或其实质性衍生版本用于商业产品、收费服务、
+企业生产系统，也不得将代码、报告、截图、数据或其实质性衍生内容冒充为他人的求职作品、课程作业、
+论文、竞赛、培训交付或认证项目。允许的副本必须保留本许可和原始版权声明。
+
+软件、文档和数据均按“现状”提供，不作任何明示或默示担保。需要商业使用、教学分发、出版或其他
+超出上述范围的授权时，请通过仓库公开的联系渠道取得作者书面许可。

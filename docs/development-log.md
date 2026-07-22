@@ -1352,3 +1352,73 @@
 - M6.9由用户按脚本录制并上传演示视频，补齐GitHub仓库描述、Topics、Release Tag、简历链接与最终投递版
   项目描述；这些发布动作不会由本阶段自动执行。
 - 50题正式回答评测仍为可选项；只有用户确认预算、模型价格和时间后才运行，不能为了补指标自动产生费用。
+
+## 2026-07-22：M6.8 公开发布加固
+
+### 本板块目标
+
+- 在公开GitHub仓库前补齐许可、安全响应、贡献边界、依赖复现、持续集成和Release材料。
+- 用自动化预检扫描常见密钥、私有绝对路径、Markdown链接、PowerShell语法和默认质量任务。
+- 从后端生产Dockerfile重新构建Linux镜像，确认依赖约束可用且现有数据卷不受影响。
+
+### 已完成
+
+- 新增自定义双语`LICENSE`，明确仓库属于源码可见作品集：允许个人非商业学习和招聘评审，禁止未经
+  许可的商业使用，以及将代码、报告、截图或实质性衍生内容冒充为他人的求职或学术项目。
+- 新增`SECURITY.md`和`CONTRIBUTING.md`，记录私密漏洞报告、密钥泄露处理、合成数据要求、模型调用门禁
+  以及本地质量检查方法。
+- 新增`THIRD_PARTY_NOTICES.md`，列出直接Python、前端和容器依赖的许可边界。审计发现PyMuPDF采用
+  AGPL/商业双许可，因此在公开发布前替换为BSD-3-Clause许可的`pypdf`。
+- PDF解析器改用`PdfReader`，保持页码和页数来源信息；测试改为内嵌合成PDF，并新增加密PDF拒绝用例。
+- 新增`backend/requirements.lock`作为Python约束文件；本地、Dockerfile和CI均通过`-c requirements.lock`
+  安装项目，前端继续使用`package-lock.json`和`npm ci`。
+- 新增GitHub Actions工作流，在Push和Pull Request上执行后端测试、Ruff、mypy、前端类型检查、Vitest、
+  生产构建和Compose配置校验；Dependabot每周检查Python、npm、Docker和Actions依赖。
+- 新增`scripts/release-check.ps1`，统一检查必需发布文件、Git跟踪的环境文件、常见密钥和私有路径、
+  Markdown链接与围栏、PowerShell语法、Python依赖、Compose配置及全部默认测试。脚本不会调用模型服务。
+- 新增`docs/release-notes-v0.1.0.md`，整理版本定位、功能范围、正式检索证据、运行方式、验证基线、
+  数据与成本边界、已知限制和许可说明。
+
+### 实际验证
+
+- 发布预检扫描225个Git已跟踪或待提交文件，未发现规则覆盖的密钥和私有绝对路径；47个Markdown文件
+  的本地链接与代码围栏有效；5个PowerShell脚本语法通过。
+- `.github/workflows/ci.yml`与`.github/dependabot.yml`均通过PyYAML解析。
+- 本地editable安装按当前`pyproject.toml`刷新后，`pip check`返回`No broken requirements found`；
+  `pip install --dry-run -c requirements.lock -e ".[dev]"`解析成功。
+- 后端默认测试：`76 passed, 9 skipped, 1 warning in 3.06s`；新增测试覆盖pypdf文本提取和加密PDF拒绝。
+- Ruff：`All checks passed!`；mypy：`Success: no issues found in 73 source files`。
+- 前端类型检查通过；Vitest：`13 passed`；Vite生产构建通过，1818个模块完成转换。
+- `docker compose config --quiet`通过；使用`docker compose build --pull=false api`从当前Dockerfile完成
+  Linux后端镜像重建，并通过约束文件安装`pypdf 6.14.2`。
+- 安全重建迁移、API和Worker时保留所有命名数据卷；`migrate`为`Exited (0)`，PostgreSQL、Redis、API、
+  Worker和Frontend均为`healthy`。
+- API容器内`pip show pypdf`确认版本为6.14.2，`pip show pymupdf`确认未安装，容器内`pip check`通过。
+- 本阶段没有触发百炼Embedding、LLM或Rerank调用，外部模型调用数为0。
+
+### 过程中发现并修复的问题
+
+- 首次预检发现本地editable包元数据仍要求已经移除的PyMuPDF，导致`pip check`失败。重新按锁定约束安装
+  当前项目后，元数据已改为要求`pypdf`，预检随即完整通过。这说明依赖文件修改后还必须刷新本地安装，
+  不能只根据`import`成功判断环境一致。
+- 首次在受限执行环境中刷新构建依赖和访问Docker Engine被权限策略阻止；获得明确权限后使用标准pip和
+  Docker流程完成验证，没有绕过安全边界。
+
+### 当前边界
+
+- 当前本地Git仓库尚未配置远端，因此GitHub Actions、Dependabot、Mermaid渲染、仓库内链接和Release页
+  还没有在GitHub真实页面验收；这些工作必须在创建远端仓库后完成。
+- 尚未在另一目录执行全新`git clone`；新CI会在每次GitHub运行的干净Checkout中覆盖依赖安装和默认测试，
+  但公开前仍应按检查清单做一次人工全新克隆与启动。
+- 自定义许可不是OSI认可的开源许可证；它满足当前“公开展示但限制商业与冒充提交”的目标，若未来希望
+  接受更广泛社区复用，需要重新选择标准开源许可证并单独处理作品冒充问题。
+- `requirements.lock`是已验收版本的约束文件，不包含包哈希，也不承诺字节级供应链复现；正式商业交付
+  仍需生成完整SBOM、进行漏洞扫描并根据目标部署环境复核第三方条款。
+- Starlette测试客户端仍有1条上游弃用警告，当前不影响测试结果。
+
+### 下一步
+
+- M6.9由用户创建GitHub远端仓库并Push，在真实GitHub页面验收Actions、Dependabot、Mermaid图、文档链接、
+  仓库描述、Topics和许可证展示；随后创建指向已验收提交的`v0.1.0` Tag与Release。
+- 用户按`docs/demo-guide.md`完成约4分钟真实录屏和上传，再把视频地址补入README与Release Notes。
+- 最后整理简历项目描述并逐项核对公开链接；只使用正式检索指标，继续把5/50回答质量明确标记为Pilot。

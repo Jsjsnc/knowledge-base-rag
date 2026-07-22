@@ -3,10 +3,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-import pymupdf
 from bs4 import BeautifulSoup, Tag
 from docx import Document as WordDocument
 from openpyxl import load_workbook
+from pypdf import PdfReader
 
 from app.ingestion.exceptions import (
     DocumentParseError,
@@ -118,18 +118,18 @@ def _parse_markdown(path: Path) -> ParsedDocument:
 
 
 def _parse_pdf(path: Path) -> ParsedDocument:
-    with pymupdf.open(path) as pdf:  # type: ignore[no-untyped-call]
-        if pdf.needs_pass:
-            raise DocumentParseError("Password-protected PDFs are not supported")
-        blocks = [
-            _SourceBlock(text=page.get_text("text"), page_number=index)
-            for index, page in enumerate(pdf, start=1)
-        ]
-        return _build_document(
-            blocks,
-            parser_name="pymupdf",
-            page_count=pdf.page_count,
-        )
+    reader = PdfReader(str(path), strict=False)
+    if reader.is_encrypted:
+        raise DocumentParseError("Password-protected PDFs are not supported")
+    blocks = [
+        _SourceBlock(text=page.extract_text() or "", page_number=index)
+        for index, page in enumerate(reader.pages, start=1)
+    ]
+    return _build_document(
+        blocks,
+        parser_name="pypdf",
+        page_count=len(reader.pages),
+    )
 
 
 def _parse_docx(path: Path) -> ParsedDocument:

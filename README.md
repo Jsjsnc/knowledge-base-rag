@@ -3,13 +3,14 @@
 一个面向企业文档的可部署、可解释、可评测RAG系统：从多格式摄取、异步索引和权限感知混合检索，
 到SSE流式引用回答、无答案拒答、会话审计和真实实验报告，形成完整工程闭环。
 
-> 当前状态：M6.7求职展示交付包已完成。六服务Docker Compose、Vue工作台、真实评测证据、架构图、
-> 演示数据脚本、产品截图、录屏脚本和面试提纲均已落地。5题PILOT、`local_demo`输出及页面单次耗时
-> 只用于验证链路和暴露问题，不作为正式评测或简历指标。
+> 当前状态：M6.8公开发布加固已完成。六服务Docker Compose、Vue工作台、真实评测证据、架构图、
+> 演示材料、依赖约束、CI、安全策略和源码可见许可均已落地。5题PILOT、`local_demo`输出及页面单次
+> 耗时只用于验证链路和暴露问题，不作为正式评测或简历指标。
 
 [系统架构](docs/architecture.md) · [演示指南](docs/demo-guide.md) ·
 [面试讲解](docs/interview-guide.md) · [部署说明](docs/deployment.md) ·
-[公开检查清单](docs/public-release-checklist.md) · [开发记录](docs/development-log.md)
+[公开检查清单](docs/public-release-checklist.md) · [v0.1.0发布说明](docs/release-notes-v0.1.0.md) ·
+[开发记录](docs/development-log.md)
 
 ## 核心亮点
 
@@ -185,7 +186,7 @@ docker compose down
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
+python -m pip install -c requirements.lock -e ".[dev]"
 python -m alembic -c alembic.ini upgrade head
 python -m pytest
 python -m ruff check .
@@ -225,7 +226,7 @@ $env:EVALUATION_API_TOKEN = $login.access_token
 ```powershell
 cd frontend
 Copy-Item .env.example .env
-npm install
+npm ci
 npm run dev
 ```
 
@@ -281,7 +282,7 @@ HTTP 503及`job_id`，不会删除已经保存的文件和任务。
 
 当前支持：
 
-- PDF：使用PyMuPDF提取每页文本，暂不支持扫描件OCR。
+- PDF：使用BSD许可的pypdf提取每页文本，暂不支持扫描件OCR。
 - DOCX：使用python-docx提取段落和表格。
 - XLSX：使用openpyxl只读解析工作表，保留工作表、行号和单元格坐标；不执行公式。
 - Markdown：支持UTF-8及UTF-8 BOM编码的`.md`和`.markdown`文件。
@@ -497,3 +498,16 @@ HTTP请求头，不会写入评测配置、原始结果或报告。
 ## 开发记录
 
 阶段进展和实际测试结果见 [开发记录](docs/development-log.md)。
+
+## 发布、安全与许可
+
+- 本地发布预检：`.\scripts\release-check.ps1`，检查常见密钥格式、私有绝对路径、Markdown链接、
+  PowerShell语法、依赖一致性、Compose配置和全部默认质量任务；不会调用外部模型。
+- Python依赖通过`backend/requirements.lock`约束到已验收版本，前端继续使用`package-lock.json`和`npm ci`。
+- GitHub Actions在Push和Pull Request上运行后端、前端与Compose检查；Dependabot每周检查Python、npm、
+  Docker与Actions依赖更新。
+- 安全问题处理见[安全策略](SECURITY.md)，贡献要求见[贡献指南](CONTRIBUTING.md)。
+- 直接依赖与容器许可清单见[第三方声明](THIRD_PARTY_NOTICES.md)；发布前已将AGPL/商业双许可的
+  PyMuPDF替换为BSD许可的pypdf。
+- 本项目采用自定义[作品集许可](LICENSE)，属于源码可见项目而非OSI开源软件。未经书面许可，不得商用，
+  也不得作为他人的求职、课程、论文、竞赛或认证项目提交。
