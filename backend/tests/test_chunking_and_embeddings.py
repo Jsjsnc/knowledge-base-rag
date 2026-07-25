@@ -1,3 +1,4 @@
+import json
 import math
 
 import httpx
@@ -80,6 +81,62 @@ async def test_openai_compatible_provider_contract() -> None:
     vectors = await provider.embed_documents(["first", "second"])
 
     assert vectors == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_provider_batches_documents_and_preserves_order() -> None:
+    requests: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        inputs = payload["input"]
+        requests.append(inputs)
+        data = [
+            {
+                "index": index,
+                "embedding": [float(text.removeprefix("item-")), 1.0, 0.0],
+            }
+            for index, text in enumerate(inputs)
+        ]
+        return httpx.Response(200, json={"data": list(reversed(data))})
+
+    provider = OpenAICompatibleEmbeddingProvider(
+        base_url="https://embedding.example/v1",
+        api_key="test-key",
+        model="test-model",
+        dimension=3,
+        timeout_seconds=5,
+        batch_size=10,
+        transport=httpx.MockTransport(handler),
+    )
+
+    vectors = await provider.embed_documents([f"item-{index}" for index in range(25)])
+
+    assert [len(batch) for batch in requests] == [10, 10, 5]
+    assert [int(vector[0]) for vector in vectors] == list(range(25))
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_provider_exposes_safe_http_error_detail() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={"error": {"message": "input array exceeds the service limit"}},
+            request=request,
+        )
+
+    provider = OpenAICompatibleEmbeddingProvider(
+        base_url="https://embedding.example/v1",
+        api_key="test-key",
+        model="test-model",
+        dimension=3,
+        timeout_seconds=5,
+        batch_size=10,
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(EmbeddingProviderError, match=r"HTTP 400.*input array exceeds"):
+        await provider.embed_documents(["first"])
 
 
 def _cosine(left: list[float], right: list[float]) -> float:

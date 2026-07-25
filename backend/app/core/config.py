@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     embedding_base_url: str = ""
     embedding_api_key: str = ""
     embedding_timeout_seconds: float = Field(default=60.0, gt=0)
+    embedding_batch_size: int = Field(default=10, ge=1, le=100)
     llm_provider: str = "openai_compatible"
     llm_base_url: str = ""
     llm_api_key: str = ""

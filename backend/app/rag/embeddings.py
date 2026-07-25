@@ -79,6 +79,7 @@ class OpenAICompatibleEmbeddingProvider:
         model: str,
         dimension: int,
         timeout_seconds: float,
+        batch_size: int = 10,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not base_url or not model:
@@ -90,6 +91,7 @@ class OpenAICompatibleEmbeddingProvider:
         self._model_name = model
         self._dimension = dimension
         self.timeout_seconds = timeout_seconds
+        self.batch_size = batch_size
         self.transport = transport
 
     @property
@@ -101,7 +103,11 @@ class OpenAICompatibleEmbeddingProvider:
         return self._dimension
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return await self._request(texts)
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.batch_size):
+            batch = texts[start : start + self.batch_size]
+            vectors.extend(await self._request(batch))
+        return vectors
 
     async def embed_query(self, text: str) -> list[float]:
         vectors = await self._request([text])
@@ -128,6 +134,12 @@ class OpenAICompatibleEmbeddingProvider:
                 )
                 response.raise_for_status()
                 body = response.json()
+        except httpx.HTTPStatusError as error:
+            detail = " ".join(error.response.text.split())[:500]
+            suffix = f": {detail}" if detail else ""
+            raise EmbeddingProviderError(
+                f"Embedding service request failed (HTTP {error.response.status_code}){suffix}"
+            ) from error
         except (httpx.HTTPError, ValueError) as error:
             raise EmbeddingProviderError("Embedding service request failed") from error
 
@@ -164,5 +176,6 @@ def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
             model=settings.embedding_model,
             dimension=settings.embedding_dimension,
             timeout_seconds=settings.embedding_timeout_seconds,
+            batch_size=settings.embedding_batch_size,
         )
     raise EmbeddingProviderError(f"Unsupported embedding provider: {settings.embedding_provider}")
