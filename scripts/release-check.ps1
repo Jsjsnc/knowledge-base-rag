@@ -149,7 +149,10 @@ function Test-RepositorySecrets {
 
 function Test-MarkdownLinks {
     $markdownFiles = @(
-        git -C $projectRoot ls-files --cached --others --exclude-standard '*.md'
+        git -C $projectRoot ls-files --cached --others --exclude-standard '*.md' |
+            Where-Object {
+                Test-Path -LiteralPath (Join-Path $projectRoot $_)
+            }
     )
     if ($LASTEXITCODE -ne 0) {
         throw 'Unable to enumerate Markdown files.'

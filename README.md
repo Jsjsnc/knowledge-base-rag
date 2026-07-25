@@ -3,12 +3,14 @@
 一个面向企业文档的可部署、可解释、可评测RAG系统：从多格式摄取、异步索引和权限感知混合检索，
 到SSE流式引用回答、无答案拒答、会话审计和真实实验报告，形成完整工程闭环。
 
-> 当前状态：M6.8.1前端可读性优化已完成。六服务Docker Compose、Vue工作台、真实评测证据、架构图、
-> 演示材料、依赖约束、CI、安全策略和源码可见许可均已落地；桌面与移动端业务文字不再使用低于14px
+> 当前状态：`v0.1.0`发布候选。六服务Docker Compose、Vue工作台、真实评测证据、架构图和完整演示视频、
+> 依赖约束、CI、安全策略和源码可见许可均已落地；桌面与移动端业务文字不再使用低于14px
 > 的字号。5题PILOT、`local_demo`输出及页面单次耗时只用于验证链路，不作为正式评测或简历指标。
 
-[系统架构](docs/architecture.md) · [演示指南](docs/demo-guide.md) ·
-[部署说明](docs/deployment.md) · [开发记录](docs/development-log.md)
+[系统架构](docs/architecture.md) · [部署说明](docs/deployment.md) ·
+[评测证据](evaluation-results/README.md) · [开发记录](docs/development-log.md)
+
+**完整演示：** [在Bilibili观看Knowledge Base RAG操作视频（13分52秒）](https://www.bilibili.com/video/BV1S13G6JEDu/)
 
 ## 核心亮点
 
@@ -36,18 +38,26 @@
 - 回答质量目前只有`5/50`题PILOT，虽然试跑样本全部通过，也不能外推或写入简历；模型单价未配置时
   成本为“未估算”，不表示免费。
 
-## 产品截图
+## 产品界面
 
-| 可解释检索实验室 | 带原文引用的问答 |
+### 工作台概览
+
+![Knowledge Base RAG工作台概览](docs/assets/screenshots/dashboard.png)
+
+工作台集中展示知识域、默认检索链路、权限角色和完整RAG工程流程，作为项目的整体入口。
+
+| 知识库与文档摄取 | 可解释的混合检索 |
 |---|---|
-| ![检索实验室](docs/assets/screenshots/retrieval.png) | ![可信问答工作台](docs/assets/screenshots/assistant.png) |
+| ![知识库与文档摄取](docs/assets/screenshots/knowledge-base.png) | ![混合检索实验室](docs/assets/screenshots/retrieval.png) |
+| 版本化原文件、摄取状态和索引任务 | Vector、Keyword、RRF排名与原文证据 |
 
-| 真实评测证据 | 390×844移动端响应式布局 |
+| 带引用的流式问答 | 可追溯的真实评测 |
 |---|---|
-| ![效果评测](docs/assets/screenshots/evaluations.png) | ![390×844移动端评测页](docs/assets/screenshots/mobile-evaluations.png) |
+| ![带引用的流式问答](docs/assets/screenshots/assistant.png) | ![真实检索评测](docs/assets/screenshots/evaluations.png) |
+| SSE、多轮会话和可展开引用快照 | 50题正式指标、模式对比与证据边界 |
 
-问答截图使用`local_demo + keyword`生成可重复展示会话，没有调用外部模型，也不是回答质量评测；检索截图
-同样只执行PostgreSQL关键词检索。上表中的正式指标来自已经提交的百炼V2评测原始产物。
+工作台、摄取、检索和问答截图使用公开合成制度及`local_hash/local_demo`确定性Provider生成，只用于展示
+工程闭环，不代表真实模型效果；评测页读取仓库中已经提交的百炼正式实验产物，不会因打开页面而调用模型。
 
 ## 系统架构
 
@@ -77,8 +87,8 @@ docker compose ps -a
 ```
 
 浏览器访问<http://127.0.0.1:8080>，Swagger访问<http://127.0.0.1:8080/docs>。`migrate`容器
-`Exited (0)`表示迁移已成功，其余5个常驻服务应达到健康状态。演示数据准备和清理命令见
-[公开演示指南](docs/demo-guide.md)。
+`Exited (0)`表示迁移已成功，其余5个常驻服务应达到健康状态。完整的环境变量、端口、健康检查和
+常见排错方式见[Docker Compose部署说明](docs/deployment.md)。
 
 ## 技术栈
 
@@ -311,7 +321,8 @@ Content-Type: application/json
 
 网页抓取不会执行JavaScript，不适用于必须登录、依赖浏览器渲染或需要验证码的页面。
 
-详细流程见[文档摄取设计](docs/document-ingestion.md)。
+摄取状态、不可变存储、网页安全策略和能力边界见
+[系统架构中的文档摄取说明](docs/architecture.md)。
 
 可直接用于上传测试的合成资料见
 [差旅与费用报销制度示例](data/samples/synthetic-expense-policy.md)。

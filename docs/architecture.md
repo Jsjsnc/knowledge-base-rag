@@ -106,6 +106,56 @@ flowchart TB
 正式评测表明，当前合成制度语料上的`hybrid`优于单路召回；`hybrid_rerank`没有提升Hit@1且显著
 增加延迟和Token，因此默认链路停在RRF融合，Rerank保留为可选实验能力。
 
+## 文档摄取的工程约束
+
+摄取链路既处理用户上传的文件，也处理公开网页的HTML快照。API完成输入校验、不可变存储和任务创建后
+立即返回，Celery Worker负责解析、分块、Embedding和索引，避免长耗时工作占用HTTP请求。
+
+```text
+上传文件或提交公开网页URL
+→ 校验类型、签名、大小及网页目标
+→ 流式保存并计算SHA-256
+→ 写入版本化路径，创建文档版本和摄取任务
+→ Redis Broker投递Celery任务
+→ Worker解析并保留来源位置
+→ 分块、Embedding、全文索引与向量索引
+→ 更新文档状态、任务进度和知识库缓存版本
+```
+
+原文件使用服务端生成的路径，不使用客户端文件名决定磁盘位置，也不会覆盖已有版本：
+
+```text
+storage/uploads/{knowledge_base_id}/{document_id}/v{version_number}/source.{extension}
+```
+
+摄取状态保持两条可审计的记录：
+
+```text
+Document: UPLOADED → PROCESSING → READY
+Job:      PENDING  → RUNNING    → COMPLETED
+Stage:    QUEUED/0% → PARSING/10% → INDEXING/40% → COMPLETED/100%
+```
+
+暂时性Embedding或索引错误最多自动重试2次并使用指数退避；格式损坏、空文档等确定性错误直接失败。
+每次执行增加`attempt_count`，Worker通过数据库行锁防止并发重复处理。Redis不可用时，已经持久化的任务
+会保存`TASK_QUEUE_UNAVAILABLE`错误，用户可以从原任务重新投递；失败不会删除原文件或执行现场。
+
+当前格式与来源位置处理如下：
+
+- PDF按页解析并保留页码，扫描件暂不支持OCR。
+- DOCX提取段落和表格，并将标题样式转换为标题路径。
+- Markdown按标题层级和段落保留字符区间。
+- XLSX以只读模式保存工作表、行号和单元格坐标，不执行公式或外部链接。
+- HTML清除脚本、样式和导航等噪声，保留正文、列表、代码块与表格。
+- 公开网页先保存不可变HTML快照，再复用HTML解析链路并记录最终URL、抓取时间和哈希。
+
+网页抓取只允许HTTP/HTTPS的80和443端口；每次请求与重定向都会重新解析DNS并拒绝内网、回环、链路
+本地和保留地址，同时限制响应类型、大小、超时和重定向次数。这能阻止常见SSRF入口，但应用层检查不能
+完全消除DNS重绑定，生产环境仍需要出站防火墙或代理白名单。
+
+当前不支持扫描PDF OCR、旧版`.xls`、宏、图表、需要登录或JavaScript渲染的网页。文件系统存储还要求
+API与Worker挂载同一个`storage`卷；这些限制在接口错误和部署文档中显式说明，而不是包装成已完成功能。
+
 ## 核心数据关系
 
 ```mermaid
