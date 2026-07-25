@@ -23,7 +23,7 @@ dependencies = [
     "PyJWT>=2.10,<3.0",
     "python-docx>=1.2,<2.0",
     "python-multipart>=0.0.20,<1.0",
-    "redis>=6.4,<8.0",
+    "redis>=6.4,<9.0",
     "sqlalchemy[asyncio]>=2.0,<3.0",
     "uvicorn[standard]>=0.35,<1.0",
 ]
