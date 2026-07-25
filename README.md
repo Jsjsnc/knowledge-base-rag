@@ -8,9 +8,7 @@
 > 的字号。5题PILOT、`local_demo`输出及页面单次耗时只用于验证链路，不作为正式评测或简历指标。
 
 [系统架构](docs/architecture.md) · [演示指南](docs/demo-guide.md) ·
-[面试讲解](docs/interview-guide.md) · [部署说明](docs/deployment.md) ·
-[公开检查清单](docs/public-release-checklist.md) · [v0.1.0发布说明](docs/release-notes-v0.1.0.md) ·
-[开发记录](docs/development-log.md)
+[部署说明](docs/deployment.md) · [开发记录](docs/development-log.md)
 
 ## 核心亮点
 

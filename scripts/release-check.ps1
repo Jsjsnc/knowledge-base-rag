@@ -49,7 +49,6 @@ function Test-RequiredFiles {
         'compose.yaml',
         'backend\requirements.lock',
         'frontend\package-lock.json',
-        'docs\release-notes-v0.1.0.md',
         '.github\workflows\ci.yml',
         '.github\dependabot.yml'
     )
