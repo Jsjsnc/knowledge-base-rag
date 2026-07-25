@@ -274,7 +274,6 @@ onMounted(() => void loadOverview())
             <span><Activity :size="13" />Judge {{ overview.answer_quality.judge_total_tokens.toLocaleString('zh-CN') }} Token</span>
             <span><Database :size="13" />{{ overview.answer_quality.llm_model }}</span>
           </footer>
-          <div class="pilot-disclosure"><CircleAlert :size="16" /><p><strong>为什么这里不能写进简历？</strong>只有 5 题，且回答模型与 Judge 均为 {{ overview.answer_quality.judge_model }}；满分只能证明试跑样本和工程链路通过。成本为“未配置单价”，不能表述为零成本。</p></div>
         </section>
 
         <section class="surface-panel decision-panel">

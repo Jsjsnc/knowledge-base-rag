@@ -2954,11 +2954,6 @@ input:focus-visible {
 .answer-metrics i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #45ae91, #6bc8b0); }
 .answer-audit-line { display: flex; margin: 0 16px; padding: 10px 0; align-items: center; flex-wrap: wrap; gap: 7px; border-top: 1px solid #eceef2; }
 .answer-audit-line span { display: flex; padding: 5px 6px; align-items: center; gap: 4px; border-radius: 5px; color: #7f899a; background: #f4f6f8; font-size: 14px; }
-.pilot-disclosure { display: flex; margin: 0 16px 16px; padding: 10px 11px; align-items: flex-start; gap: 8px; border: 1px solid #f0dfc5; border-radius: 8px; color: #aa793e; background: #fff9ef; }
-.pilot-disclosure svg { flex: 0 0 auto; }
-.pilot-disclosure p { margin: 0; color: #967d5f; font-size: 14px; line-height: 1.65; }
-.pilot-disclosure strong { color: #9a6c36; }
-
 .decision-list { display: flex; padding: 11px 14px; flex-direction: column; gap: 5px; }
 .decision-list article { display: grid; min-height: 61px; padding: 10px; align-items: center; grid-template-columns: 27px minmax(0, 1fr) 20px; gap: 8px; border: 1px solid #e8eaf0; border-radius: 8px; background: #fbfcfd; }
 .decision-list article > span { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 7px; color: #707ccc; background: #eff1ff; font-size: 14px; font-weight: 700; }
